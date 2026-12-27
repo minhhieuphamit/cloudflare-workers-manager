@@ -8,11 +8,14 @@ import assert from 'node:assert/strict';
 const {default:app}=await import(pathToFileURL(resolve(process.argv[2]||'.test-bundle/index.js')).href);
 const db=new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../migrations/0001_init.sql',import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0002_settings.sql',import.meta.url),'utf8'));
 const DB={prepare(sql){let args=[];const q={bind(...a){args=a;return q},async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){const r=db.prepare(sql).run(...args);return{meta:{changes:r.changes}}}};return q},async batch(queries){db.exec('BEGIN');try{const result=[];for(const q of queries)result.push(await q.run());db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}};
 const env={DB,ADMIN_PASSWORD:'local-smoke-password-12345',SESSION_SECRET:'local-smoke-session-secret-123456789',ENCRYPTION_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64')};
 const id='a'.repeat(32),name='test-worker',day=new Date().toISOString().slice(0,10);
+const testBot='123456:'+ 'x'.repeat(35);
 const original=globalThis.fetch;
 globalThis.fetch=async(url,opts)=>{
+ if(url==='https://api.telegram.org/bot'+testBot+'/sendMessage')return Response.json({ok:true});
  const u=String(url);
  if(u.endsWith('/workers/scripts'))return Response.json({success:true,result:[{id:name,modified_on:new Date().toISOString()}]});
  if(u.endsWith('/graphql'))return Response.json({data:{viewer:{accounts:[{workersInvocationsAdaptive:[{dimensions:{scriptName:name},sum:{requests:123,errors:4}}]}]}}});
@@ -25,12 +28,28 @@ async function request(path,method='GET',data,origin='https://local.example') {
  return {status:r.status,headers:r.headers,json:await r.json()};
 }
 try{
+ assert.equal((await request('/settings/schedule','PUT',{})).status,401);
  assert.equal((await request('/dashboard')).status,401);
  assert.equal((await request('/login','POST',{password:env.ADMIN_PASSWORD},'https://bad.example')).status,403);
  assert.equal((await request('/login','POST',{password:'bad'})).status,401);
  const auth=await request('/login','POST',{password:env.ADMIN_PASSWORD});
  assert.equal(auth.status,200);cookie=auth.headers.get('Set-Cookie').split(';')[0];assert.match(auth.headers.get('Set-Cookie'),/HttpOnly/i);
- assert.equal((await request('/dashboard')).status,200);
+
+ const prefs=async()=> (await request('/dashboard')).json.settings;
+ assert.equal((await prefs()).syncMinutes,15);
+ const schedule={accounts:4,checks:7,healthMinutes:10,syncMinutes:25};
+ assert.equal((await request('/settings/schedule','PUT',{...schedule,healthMinutes:7})).status,400);
+ assert.equal((await request('/settings/schedule','PUT',schedule)).status,200);
+ assert.equal((await prefs()).healthMinutes,10);
+ assert.equal((await request('/settings/telegram','PUT',{token:testBot,chat:'-12345',enabled:true})).status,200);
+ assert.equal(JSON.stringify(await prefs()).includes(testBot),false);
+ const stored=db.prepare("SELECT value FROM manager_settings WHERE name='telegram'").get().value;
+ assert.ok(!stored.includes(testBot)&&!stored.includes('-12345'));
+ assert.equal((await request('/settings/telegram','PUT',{token:'',chat:'-12346',enabled:true})).status,200);
+ assert.equal((await request('/telegram/test','POST')).status,200);
+ assert.equal((await request('/settings/telegram','PUT',{chat:'-12346',enabled:false})).status,200);
+ assert.equal((await request('/telegram/test','POST')).status,400);
+
  assert.equal((await request('/accounts','POST',{id,name:'Nick test',token:'fake-test-token',quota:100000})).status,200);
  assert.notEqual(db.prepare('SELECT token FROM accounts').get().token,'fake-test-token');
  assert.equal((await request('/accounts/'+id+'/sync','POST')).status,200);

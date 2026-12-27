@@ -64,8 +64,8 @@ type E = {
   worker: string | null;
   message: string;
 };
-type Data = { accounts: A[]; workers: W[]; events: E[]; day: string; telegram: boolean };
-const empty: Data = { accounts: [], workers: [], events: [], day: '', telegram: false };
+type Data = { accounts: A[]; workers: W[]; events: E[]; day: string; settings?: Preferences };
+const empty: Data = { accounts: [], workers: [], events: [], day: '' };
 function errorRate(errors: number, requests: number) {
   if (!requests) return '—';
   const pct = (errors * 100) / requests;
@@ -568,7 +568,7 @@ function App() {
                       dashboard:
                         'Cập nhật lúc ' +
                         (updated ? clock(updated) : '—') +
-                        ' · Giờ Việt Nam · Chu kỳ giám sát 5 phút',
+                        ' · Giờ Việt Nam · Lịch xử lý mỗi 5 phút',
                       accounts: 'Kết nối và quản lý API token của từng tài khoản.',
                       workers:
                         'Chọn một Worker để xem biểu đồ, kiểm tra URL, đọc log hoặc triển khai mã nguồn.',
@@ -831,39 +831,7 @@ function App() {
           )}
           {page === 'settings' && (
             <div className="settings-grid">
-              <section className="panel settings">
-                <span className="stat-icon blue">
-                  <Send size={22} />
-                </span>
-                <h2>Thông báo Telegram</h2>
-                <p>
-                  Thông báo khi Worker lỗi 3 lần liên tiếp, phục hồi hoặc requests vượt 80% / 95% hạn mức.
-                </p>
-                <span className={'pill ' + (data.telegram ? 'green' : 'neutral')}>
-                  {data.telegram ? 'Đã cấu hình' : 'Chưa cấu hình'}
-                </span>
-                <small>Thêm TELEGRAM_BOT_TOKEN và TELEGRAM_CHAT_ID thông qua Wrangler Secrets.</small>
-                <button
-                  className="primary"
-                  disabled={busy || !data.telegram}
-                  onClick={() => run(() => api('/telegram/test', 'POST'), 'Đã gửi Telegram', false)}
-                >
-                  Gửi tin nhắn thử
-                </button>
-              </section>
-              <section className="panel settings">
-                <span className="stat-icon orange">
-                  <Clock size={22} />
-                </span>
-                <h2>Chu kỳ giám sát</h2>
-                <p>
-                  Cron mỗi 5 phút, ưu tiên mục lâu chưa kiểm tra. Mặc định 3 tài khoản và 8 endpoint mỗi lần.
-                </p>
-                <small>
-                  Đổi ACCOUNT_BATCH, HEALTH_BATCH trong wrangler.toml rồi deploy lại. Tài khoản nhiều sẽ có
-                  thời gian chờ dài hơn.
-                </small>
-              </section>
+              {data.settings && <SettingsForms config={data.settings} run={run} busy={busy} />}
               <section className="panel settings">
                 <span className="stat-icon green">
                   <ShieldCheck size={22} />
@@ -1478,5 +1446,169 @@ function WorkerChart({
         </>
       )}
     </section>
+  );
+}
+type Preferences = {
+  chat: string;
+  enabled: boolean;
+  hasToken: boolean;
+  syncMinutes: number;
+  healthMinutes: number;
+  accounts: number;
+  checks: number;
+};
+function SettingsForms({
+  config,
+  run,
+  busy,
+}: {
+  config: Preferences;
+  run: (fn: () => Promise<any>, message: string, refresh?: boolean) => Promise<boolean>;
+  busy: boolean;
+}) {
+  const [dirty, mark] = useState(false);
+  return (
+    <>
+      <form
+        className="panel settings"
+        onChange={() => mark(true)}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const form = e.currentTarget,
+            f = new FormData(form);
+          const ok = await run(
+            () =>
+              api('/settings/telegram', 'PUT', {
+                enabled: f.has('enabled'),
+                chat: f.get('chat'),
+                token: f.get('token'),
+              }),
+            'Đã lưu thông báo Telegram',
+          );
+          if (ok) {
+            (form.elements.namedItem('token') as HTMLInputElement).value = '';
+            mark(false);
+          }
+        }}
+      >
+        <div className="panel-head">
+          <h2>
+            <Send size={18} /> Thông báo Telegram
+          </h2>
+          <span className={'pill ' + (config.enabled ? 'green' : 'neutral')}>
+            {config.enabled ? 'Đang bật' : 'Đang tắt'}
+          </span>
+        </div>
+        <p>Thông báo khi URL lỗi 3 lần liên tiếp, phục hồi hoặc mức dùng đạt 80% và 95% hạn mức.</p>
+        <label>
+          Bot Token
+          <input
+            name="token"
+            type="password"
+            autoComplete="new-password"
+            disabled={busy}
+            placeholder={config.hasToken ? 'Đã lưu · Để trống để giữ token' : 'Token từ @BotFather'}
+          />
+        </label>
+        <label>
+          Chat ID
+          <input
+            name="chat"
+            disabled={busy}
+            defaultValue={config.chat}
+            placeholder="-1001234567890 hoặc @ten_kenh"
+          />
+        </label>
+        <label className="check">
+          <input name="enabled" type="checkbox" defaultChecked={config.enabled} disabled={busy} />
+          Bật thông báo Telegram
+        </label>
+        <small>Thông tin được mã hóa trong D1. Lưu trước khi gửi thử.</small>
+        <div className="actions">
+          <button className="primary" disabled={busy}>
+            Lưu Telegram
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy || dirty || !config.enabled}
+            onClick={() => run(() => api('/telegram/test', 'POST'), 'Đã gửi tin nhắn thử', false)}
+          >
+            Gửi tin nhắn thử
+          </button>
+        </div>
+      </form>
+      <form
+        className="panel settings"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const f = new FormData(e.currentTarget);
+          const values = Object.fromEntries([...f.entries()].map(([k, v]) => [k, Number(v)]));
+          run(() => api('/settings/schedule', 'PUT', values), 'Đã lưu chu kỳ giám sát');
+        }}
+      >
+        <h2>
+          <Clock size={18} /> Chu kỳ giám sát
+        </h2>
+        <p>
+          Hệ thống chạy mỗi 5 phút, ưu tiên mục chờ lâu nhất. Chu kỳ thực tế có thể dài hơn khi có nhiều mục
+          đến hạn.
+        </p>
+        <label>
+          Đồng bộ tài khoản (phút)
+          <input
+            type="number"
+            name="syncMinutes"
+            min={5}
+            max={1440}
+            step={5}
+            defaultValue={config.syncMinutes}
+            required
+            disabled={busy}
+          />
+        </label>
+        <label>
+          Kiểm tra URL (phút)
+          <input
+            type="number"
+            name="healthMinutes"
+            min={5}
+            max={1440}
+            step={5}
+            defaultValue={config.healthMinutes}
+            required
+            disabled={busy}
+          />
+        </label>
+        <label>
+          Tài khoản mỗi lượt (1–5)
+          <input
+            type="number"
+            name="accounts"
+            min={1}
+            max={5}
+            defaultValue={config.accounts}
+            required
+            disabled={busy}
+          />
+        </label>
+        <label>
+          URL mỗi lượt (1–12)
+          <input
+            type="number"
+            name="checks"
+            min={1}
+            max={12}
+            defaultValue={config.checks}
+            required
+            disabled={busy}
+          />
+        </label>
+        <small>Nhập từ 5 đến 1.440 phút, theo bước 5 phút.</small>
+        <button className="primary" disabled={busy}>
+          Lưu chu kỳ
+        </button>
+      </form>
+    </>
   );
 }

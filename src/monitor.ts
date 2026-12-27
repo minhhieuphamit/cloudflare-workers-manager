@@ -1,3 +1,4 @@
+import {bot,schedule} from './settings';
 import {cf,accountPath,metrics,utcDay,validateEndpoint} from './cf';
 import {withLock,AccountBusy} from './lock';
 import {open} from './security';
@@ -8,8 +9,8 @@ export const now=()=>Math.floor(Date.now()/1000);
 export const err=(e:unknown)=>e instanceof Error?e.message.slice(0,350):'Lỗi không xác định';
 export async function event(env:Env,level:string,message:string,account?:string,worker?:string){await env.DB.prepare('INSERT INTO events(level,message,account_id,worker) VALUES(?,?,?,?)').bind(level,message.slice(0,350),account??null,worker??null).run();}
 export async function telegram(env:Env,message:string) {
- if(!env.TELEGRAM_BOT_TOKEN||!env.TELEGRAM_CHAT_ID)return false;
- const r=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:env.TELEGRAM_CHAT_ID,text:message.slice(0,3500)}),redirect:'error',signal:AbortSignal.timeout(8000)});
+ const {token,chat,enabled}=await bot(env); if(!enabled||!token||!chat)return false;
+ const r=await fetch('https://api.telegram.org/bot'+token+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text:message.slice(0,3500)}),redirect:'error',signal:AbortSignal.timeout(8000)}).catch(()=>{throw Error('Không thể kết nối Telegram')});
  if(!r.ok)throw Error('Telegram HTTP '+r.status);
  return true;
 }
@@ -62,16 +63,17 @@ async function scheduledTask(env:Env,id:string,task:()=>Promise<void>){
  catch(e){if(!(e instanceof AccountBusy))throw e}
 }
 export async function tick(env:Env){
- const limit=Math.max(1,Math.min(5,Number(env.ACCOUNT_BATCH)||3));const checks=Math.max(1,Math.min(12,Number(env.HEALTH_BATCH)||8));
- const accounts=await env.DB.prepare('SELECT id FROM accounts WHERE enabled=1 AND attempted_at<=? ORDER BY attempted_at LIMIT ?').bind(now()-900,limit).all<Account>();
+ const {syncMinutes,healthMinutes,accounts:limit,checks}=await schedule(env);
+ const syncBefore=now()-60*syncMinutes, checkBefore=now()-60*healthMinutes;
+ const accounts=await env.DB.prepare('SELECT id FROM accounts WHERE enabled=1 AND attempted_at<=? ORDER BY attempted_at LIMIT ?').bind(syncBefore,limit).all<Account>();
  for(const {id} of accounts.results)await scheduledTask(env,id,async()=>{
-  const a=await env.DB.prepare('SELECT * FROM accounts WHERE id=? AND enabled=1 AND attempted_at<=?').bind(id,now()-900).first<Account>();
+  const a=await env.DB.prepare('SELECT * FROM accounts WHERE id=? AND enabled=1 AND attempted_at<=?').bind(id,syncBefore).first<Account>();
   if(a)await sync(env,a);
  });
- const workers=await env.DB.prepare('SELECT w.account_id,w.name FROM workers w JOIN accounts a ON a.id=w.account_id WHERE a.enabled=1 AND w.endpoint IS NOT NULL AND COALESCE(w.checked_at,0)<=? ORDER BY COALESCE(w.checked_at,0) LIMIT ?').bind(now()-300,checks).all<Worker>();
+ const workers=await env.DB.prepare('SELECT w.account_id,w.name FROM workers w JOIN accounts a ON a.id=w.account_id WHERE a.enabled=1 AND w.endpoint IS NOT NULL AND COALESCE(w.checked_at,0)<=? ORDER BY COALESCE(w.checked_at,0) LIMIT ?').bind(checkBefore,checks).all<Worker>();
  // Limit fan-out, including Telegram calls, per cron invocation.
  for(const {account_id:id,name} of workers.results)await scheduledTask(env,id,async()=>{
-  const w=await env.DB.prepare('SELECT w.* FROM workers w JOIN accounts a ON a.id=w.account_id WHERE w.account_id=? AND w.name=? AND a.enabled=1 AND w.endpoint IS NOT NULL AND COALESCE(w.checked_at,0)<=?').bind(id,name,now()-300).first<Worker>();
+  const w=await env.DB.prepare('SELECT w.* FROM workers w JOIN accounts a ON a.id=w.account_id WHERE w.account_id=? AND w.name=? AND a.enabled=1 AND w.endpoint IS NOT NULL AND COALESCE(w.checked_at,0)<=?').bind(id,name,checkBefore).first<Worker>();
   if(w)await health(env,w);
  });
  await env.DB.prepare('DELETE FROM events WHERE ts<?').bind(now()-14*86400).run();

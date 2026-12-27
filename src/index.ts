@@ -1,3 +1,4 @@
+import {settings,saveBot,saveSchedule} from './settings';
 import {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
@@ -40,7 +41,7 @@ app.get('/api/dashboard',async c=>{
  c.env.DB.prepare('SELECT id,name,quota,enabled,synced_at,error,analytics_error,requests,errors,metrics_day,deploy_token IS NOT NULL AS can_deploy FROM accounts ORDER BY name').all(),
  c.env.DB.prepare('SELECT w.*,a.name AS account_name FROM workers w JOIN accounts a ON a.id=w.account_id ORDER BY a.name,w.name').all(),
  c.env.DB.prepare('SELECT e.*,a.name AS account_name FROM events e LEFT JOIN accounts a ON e.account_id=a.id ORDER BY e.id DESC LIMIT 200').all()]);
- return c.json({accounts:accounts.results,workers:workers.results,events:events.results,day:utcDay(),telegram:!!(c.env.TELEGRAM_BOT_TOKEN&&c.env.TELEGRAM_CHAT_ID)});
+ return c.json({accounts:accounts.results,workers:workers.results,events:events.results,day:utcDay(),settings:await settings(c.env)});
 });
 async function saveAccount(env:Env,b:any){
  const id=String(b.id||'').trim(),name=String(b.name||'').trim(),token=String(b.token||'').trim(),edit=b.useTokenForDeploy===true?token:String(b.deployToken||'').trim(),quota=Number(b.quota||100000);
@@ -63,7 +64,9 @@ app.get('/api/accounts/:id/hourly',async c=>{
  return c.json(await hourly(id,await readToken(c.env,await account(c.env,id))));
 });
 app.post('/api/tick',async c=>{await tick(c.env);return c.json({ok:true});});
-app.post('/api/telegram/test',async c=>{if(!await telegram(c.env,'✅ Workers Manager: kiểm tra thông báo thành công.'))return fail(c,'Chưa cấu hình Telegram Secrets');return c.json({ok:true});});
+app.put('/api/settings/telegram',async c=>{await saveBot(c.env,await c.req.json());return c.json({ok:true});});
+app.put('/api/settings/schedule',async c=>{await saveSchedule(c.env,await c.req.json());return c.json({ok:true});});
+app.post('/api/telegram/test',async c=>{if(!await telegram(c.env,'✅ Workers Manager: kiểm tra thông báo thành công.'))return fail(c,'Cần bật thông báo và lưu cấu hình Telegram');return c.json({ok:true});});
 app.put('/api/workers/:id/:name/endpoint',async c=>{const {id,name}=c.req.param();const b=await c.req.json();const url=b.endpoint?validateEndpoint(String(b.endpoint)):null;await withLock(c.env,id,async()=>{await worker(c.env,id,name);return c.env.DB.prepare("UPDATE workers SET endpoint=?,status='unknown',failures=0,alerted=0,checked_at=NULL,latency=NULL,http_status=NULL WHERE account_id=? AND name=?").bind(url,id,name).run()});return c.json({ok:true});});
 app.post('/api/workers/:id/:name/check',async c=>{const {id,name}=c.req.param();return c.json(await withLock(c.env,id,async()=>health(c.env,await worker(c.env,id,name))));});
 app.get('/api/workers/:id/:name/logs',async c=>{const {id,name}=c.req.param();await worker(c.env,id,name);return c.json(await logs(id,name,await readToken(c.env,await account(c.env,id))));});

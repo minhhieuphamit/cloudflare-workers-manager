@@ -9,7 +9,7 @@ Cài Node.js 22.13+ (khuyến nghị Node 24 LTS), rồi mở PowerShell:
 
 ```powershell
 cd D:\CloudflareWorkersManager
-Copy-Item wrangler.example.toml wrangler.toml
+if (!(Test-Path wrangler.toml)) { Copy-Item wrangler.example.toml wrangler.toml }
 npm ci
 npm run check
 npm test
@@ -67,12 +67,12 @@ Nhập mật khẩu và hai khóa riêng mới theo phần 2. Backup khóa mã h
 
 Wrangler in URL workers.dev sau khi deploy. Truy cập URL và đăng nhập. Có thể cài domain riêng; nên bật Cloudflare Access cho dashboard như lớp bảo vệ bổ sung (không miễn trừ login ứng dụng). Chỉ HTTPS production. Không cấp quyền truy cập dashboard cho người không tin cậy.
 
-## 4. Kết nối các nick
+## 4. Kết nối tài khoản
 
-Mỗi nick tạo token tại https://dash.cloudflare.com/profile/api-tokens → Create Token → Custom Token, giới hạn đúng Account Resources của nick:
+Mỗi tài khoản tạo token tại https://dash.cloudflare.com/profile/api-tokens → Create Token → Custom Token, giới hạn đúng Account Resources của nick:
 
 - Token đọc: Account / Workers Scripts / Read; Account Analytics / Read; Workers Observability Read (hoặc tên quyền Observability Read hiện tại) nếu cần logs.
-- Token deploy tùy chọn (tạo **token khác**): Workers Scripts / Edit hoặc Workers Scripts Write, giới hạn tài khoản/Worker cần thiết. Không dùng Global API Key.
+- Để triển khai từ dashboard, chọn Workers Scripts Edit thay cho Read trên cùng token rồi bật **Cho phép deploy**. Tắt tùy chọn nếu chỉ theo dõi.
 - Account ID: lấy từ Cloudflare Dashboard của nick tương ứng, 32 ký tự hex.
 - Nếu token bị giới hạn IP thì cần tương thích với nơi Worker chạy; không mở rộng quyền một cách không cần thiết.
 
@@ -91,35 +91,40 @@ Dữ liệu ví dụ không dùng được thật. Có thể thêm deployToken t
 
 ## 5. Tính năng và giới hạn
 
+- **Biểu đồ** hiển thị requests và lỗi theo 24 mốc giờ gần nhất. Mặc định xem tất cả tài khoản, có thể lọc theo tài khoản hoặc tìm tên Worker.
+
 - **Dashboard:** số tài khoản, Workers, health check, requests/errors hôm nay theo ngày UTC, tỷ lệ quota và phạm vi có dữ liệu.
 - **Analytics:** tổng hợp GraphQL workersInvocationsAdaptive theo script. Đây là số liệu quan sát, có thể sampling, trễ hoặc khác số liệu billing. Quota 100.000 là ngưỡng mặc định có thể chỉnh; không tự phát hiện gói, không phải số quota chính thức. Dấu — là chưa có dữ liệu; không coi là 0. Không dùng để lách quota hay điều khoản CF.
-- **Monitor:** chỉ các Worker đã cấu hình endpoint HTTPS dạng `https://worker.subdomain.workers.dev/health`. Không suy đoán URL từ tên Worker; cron-only hoặc Workers không public vẫn có thể liệt kê nhưng không health check. Chọn Worker → Health check → Lưu URL → Kiểm tra ngay. Chỉ dùng endpoint do bạn quản lý, GET không làm thay đổi dữ liệu. HTTP 2xx = hoạt động; 3xx/4xx/5xx hoặc timeout = lỗi kiểm tra (có thể endpoint cần auth, không nhất thiết Worker chết). Không hỗ trợ custom domain để tránh tùy ý fetch vào địa chỉ không đáng tin.
+- **Monitor:** chỉ các Worker đã cấu hình endpoint HTTPS dạng `https://worker.subdomain.workers.dev/health`. Không suy đoán URL từ tên Worker; cron-only hoặc Workers không public vẫn có thể liệt kê nhưng không health check. Chọn Worker → Trạng thái → Lưu URL → Kiểm tra ngay. Chỉ dùng endpoint do bạn quản lý, GET không làm thay đổi dữ liệu. HTTP 2xx = hoạt động; 3xx/4xx/5xx hoặc timeout = lỗi kiểm tra (có thể endpoint cần auth, không nhất thiết Worker chết). Không hỗ trợ custom domain để tránh tùy ý fetch vào địa chỉ không đáng tin.
 - **Code:** xem/tải code JavaScript một file (modules hoặc service worker); cần token đọc. Tải bản sao trước khi sửa; nhập tên Worker để xác nhận cập nhật production. API content-only giữ cấu hình/metadata; API này đang được Cloudflare đánh dấu deprecated. Không hỗ trợ project nhiều file, TS build, dependencies, assets deployment, migration Durable Objects hoặc rollback tự động. Dùng Wrangler cho các dự án phức tạp. Deploy thử trên Worker test trước. Kiểm tra revision giảm ghi đè nhưng không khóa thay đổi bên ngoài Manager.
 - **Logs:** query Workers Observability REST API cho 60 phút gần nhất, tối đa 100 events; cần đã enable Workers Logs và token có quyền đọc. Không phải realtime streaming. Có thể không có log nếu chưa bật observability, hết retention hoặc sampling. Không lưu log từ xa vào D1; log có thể chứa nội dung nhạy cảm.
 - **Telegram:** thiết lập ở phần 6. Cảnh báo sức khỏe sau 3 lần lỗi liên tiếp, phục hồi, quota vượt 80% và 95% theo UTC, chống lặp theo trạng thái/ngày. Nếu gửi Telegram lỗi có thể thử lại lần tiếp theo.
 - **Giới hạn:** 500 Worker/tài khoản cho đồng bộ. Không thiết kế cho hàng nghìn Worker. Mỗi Cron chỉ quét lô nhỏ; có lock D1 chống chạy đồng thời. Không hứa luôn nằm trong gói Free: tùy số lượng, D1 rows, thời gian CPU, số subrequest, Analytics, log và hạn mức hiện tại. Quota Manager riêng không phải quota tổng của những nick khác.
 
-## 6. Telegram
+## 6. Cấu hình Telegram trên dashboard
 
-Tạo bot riêng bằng @BotFather, lấy Bot Token, nhắn tin cho bot hoặc thêm vào nhóm đích, lấy chat ID bằng API Telegram getUpdates trên máy của bạn. Không gửi token vào chat này.
+1. Tạo bot bằng [@BotFather](https://t.me/BotFather). Mở cuộc trò chuyện với bot và bấm **Start**, hoặc thêm bot vào nhóm đích. Với kênh, cấp quyền đăng tin cho bot.
+2. Vào **Cài đặt → Thông báo Telegram**. Dán **Bot Token** và nhập **Chat ID** của người nhận hoặc nhóm (giữ dấu trừ nếu có). Với kênh công khai có thể dùng dạng `@ten_kenh`.
+3. Chọn **Bật thông báo Telegram** rồi bấm **Lưu Telegram**. Bấm **Gửi tin nhắn thử** để kiểm tra quyền gửi và nơi nhận. Lưu thành công chỉ xác nhận cấu hình đã được ghi.
+4. Khi đổi Chat ID, để trống ô token để giữ token cũ. Muốn dừng gửi, bỏ chọn **Bật thông báo Telegram** rồi lưu. Thao tác này giữ lại token.
 
-```powershell
-npx wrangler secret put TELEGRAM_BOT_TOKEN
-npx wrangler secret put TELEGRAM_CHAT_ID
-```
+D1 lưu Bot Token và Chat ID dưới dạng mã hóa bằng ENCRYPTION_KEY. Dashboard chỉ trả trạng thái token và Chat ID cho quản trị viên đã đăng nhập. Nếu chưa từng lưu trên giao diện, ứng dụng dùng TELEGRAM_BOT_TOKEN và TELEGRAM_CHAT_ID từ Worker Secrets nếu đã cấu hình. Sau lần lưu đầu tiên, cấu hình D1 được ưu tiên, kể cả khi tắt thông báo.
 
-Vào Cài đặt → Gửi tin nhắn thử. Nếu không gửi được, kiểm tra quyền bot / chat ID.
+## 7. Chu kỳ giám sát
 
-## 7. Cron và Free tier
+Vào **Cài đặt → Chu kỳ giám sát**, chỉnh thông số rồi bấm **Lưu chu kỳ**. Không cần deploy lại. Các giá trị áp dụng cho toàn bộ tài khoản từ lượt xử lý tiếp theo.
 
-Mặc định Cron `*/5 * * * *`, ACCOUNT_BATCH=3, HEALTH_BATCH=8. Chỉ đồng bộ lại tài khoản sau tối thiểu 15 phút, kiểm tra endpoint sau tối thiểu 5 phút. Các lô ưu tiên mục lâu chưa kiểm tra nhất. Ví dụ 50 nick và 150 endpoint, nếu luôn đủ điều kiện: một vòng đồng bộ tất cả tối thiểu khoảng 85 phút, một vòng health khoảng 95 phút. Có thể chậm hơn nếu API lỗi hoặc platform giới hạn. Điều chỉnh batch trong wrangler.toml và deploy lại; không đặt quá cao. Có thể đồng bộ từng nick riêng. Cron cấu hình mới có thể mất thời gian để hoạt động. Health check tạo requests thật tới Worker được giám sát.
+| Thông số | Mặc định | Giá trị cho phép |
+| --- | ---: | --- |
+| Đồng bộ tài khoản | 15 phút | 5–1.440 phút, bước 5 |
+| Kiểm tra URL | 5 phút | 5–1.440 phút, bước 5 |
+| Tài khoản mỗi lượt | 3 | 1–5 |
+| URL mỗi lượt | 8 | 1–12 |
 
-D1 giữ tối đa 14 ngày event; dashboard đọc 200 event mới nhất. Không lưu các request log thô. D1 quota và API rate limit tùy tài khoản. Hạn mức hiện tại tham khảo:
-- https://developers.cloudflare.com/workers/platform/limits/
-- https://developers.cloudflare.com/d1/platform/limits/
-- https://developers.cloudflare.com/analytics/graphql-api/tutorials/querying-workers-metrics/
-- https://developers.cloudflare.com/workers/observability/logs/workers-logs/
-- https://developers.cloudflare.com/api/workers/legacy/scripts/content/methods/update/
+Cron chạy mỗi 5 phút và chọn các mục đã đến hạn, ưu tiên mục chờ lâu nhất. Chu kỳ đã chọn là khoảng thời gian tối thiểu giữa hai lần xử lý. Ví dụ, nếu 20 URL cùng đến hạn và mỗi lượt kiểm tra 8 URL, hệ thống cần ít nhất 3 lượt. Kiểm tra URL tạo yêu cầu GET thật đến Worker đích.
+
+**Nâng cấp từ bản cũ** — Chạy `npm run db:remote` trước khi triển khai để tạo bảng manager_settings bằng migration 0002_settings.sql. Với D1 cục bộ, chạy `npm run db:local`. Cấu hình D1 được giữ qua các lần deploy dùng cùng database và khóa mã hóa.
+
 
 ## 8. Bảo mật và vận hành
 
@@ -135,7 +140,7 @@ Một admin duy nhất. Session cookie HMAC 8 tiếng, HttpOnly, SameSite Strict
 - npm run dev: mở local, đăng nhập, thử API kết nối trên tài khoản test.
 - npm run deploy: deploy lên Cloudflare khi đã cấu hình ID và login đúng account.
 
-Bản source không bao gồm mật khẩu hoặc token Cloudflare thật. Tích hợp API/Telegram/deploy production chưa được kiểm chứng trên nick thật; cần test sau khi bạn cấu hình credentials. Wrangler dev trong môi trường tạo project bị lỗi quyền hệ thống uv_interface_addresses; thử lệnh trên Windows của bạn.
+Kiểm thử tích hợp dùng SQLite và dịch vụ giả lập. Để kiểm tra Telegram thật, gửi tin thử từ trang Cài đặt sau khi lưu thông tin bot.
 
 ## Cấu trúc
 
@@ -143,13 +148,14 @@ Bản source không bao gồm mật khẩu hoặc token Cloudflare thật. Tích
 src/index.ts       Hono API, login, quản lý tài khoản
 src/security.ts    Mã hóa, xác thực session
 src/cf.ts          Cloudflare API & Analytics
+src/settings.ts    Lưu cấu hình giám sát và Telegram trong D1
 src/monitor.ts     Cron, kiểm tra health, Telegram
 src/editor.ts      Xem và cập nhật code
 web/main.tsx       React dashboard
 web/style.css      Tailwind + giao diện sáng/tối
 migrations/        Schema D1
 tests/             Unit test 
-wrangler.toml      Workers, assets, D1, cron
+wrangler.example.toml  Workers, assets, D1, cron
 ```
 
 ## CI/CD với GitHub Actions

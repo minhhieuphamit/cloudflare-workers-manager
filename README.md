@@ -4,17 +4,30 @@
 
 ## 1. Cài đặt trên Windows
 
-Giải nén ZIP sao cho file package.json nằm tại `D:\CloudflareWorkersManager\package.json`.
-Cài Node.js 22.13+ (khuyến nghị Node 24 LTS), rồi mở PowerShell:
+Cài [Git cho Windows](https://git-scm.com/download/win) và [Node.js](https://nodejs.org/) 22.13 trở lên (khuyến nghị Node.js 24 LTS). Mở PowerShell tại thư mục bạn muốn lưu dự án.
+
+### Lần đầu cài đặt
 
 ```powershell
-cd D:\CloudflareWorkersManager
-if (!(Test-Path wrangler.toml)) { Copy-Item wrangler.example.toml wrangler.toml }
+git clone https://github.com/minhhieuphamit/cloudflare-workers-manager.git
+cd cloudflare-workers-manager
+Copy-Item wrangler.example.toml wrangler.toml
 npm ci
 npm run check
 npm test
 npm run build
 ```
+
+### Cập nhật bản đã clone
+
+Mở PowerShell trong thư mục dự án và chạy các lệnh sau.
+
+```powershell
+git pull --ff-only
+npm ci
+```
+
+Git giữ nguyên cấu hình riêng trong `wrangler.toml`. Nếu bản mới thay đổi `wrangler.example.toml`, hãy đối chiếu hai file và bổ sung các mục cần thiết.
 
 Không cần VPS. Máy Windows chỉ dùng để thiết lập/deploy; sau đó Worker trung tâm hoạt động trực tuyến độc lập.
 

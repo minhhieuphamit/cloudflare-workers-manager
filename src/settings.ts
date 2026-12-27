@@ -45,7 +45,7 @@ export async function saveSchedule(env: Env, b: any) {
   await save(env, 'schedule', JSON.stringify({ syncMinutes, healthMinutes, accounts, checks }));
 }
 const validToken = /^\d+:[a-zA-Z0-9_-]{20,128}$/;
-type Bot = { token: string; chat: string; enabled: boolean };
+type Bot = { secret?: string; token: string; chat: string; enabled: boolean };
 const aad = 'settings:telegram';
 export async function bot(env: Env): Promise<Bot> {
   const row = await get(env, 'telegram');
@@ -53,6 +53,9 @@ export async function bot(env: Env): Promise<Bot> {
   const token = env.TELEGRAM_BOT_TOKEN || '',
     chat = env.TELEGRAM_CHAT_ID || '';
   return { token, chat, enabled: !!(token && chat) };
+}
+export async function storeBot(env: Env, value: Bot) {
+  await save(env, 'telegram', await seal(JSON.stringify(value), env.ENCRYPTION_KEY, aad));
 }
 export async function saveBot(env: Env, b: any) {
   const previous = await bot(env);
@@ -63,18 +66,23 @@ export async function saveBot(env: Env, b: any) {
   if (chat && !/^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$/.test(chat))
     throw Error('Nhập Chat ID dạng số hoặc @username của kênh.');
   if (b.enabled && (!chat || !token)) throw Error('Cần Bot Token và Chat ID để bật Telegram.');
-  await save(
-    env,
-    'telegram',
-    await seal(JSON.stringify({ token, chat, enabled: b.enabled }), env.ENCRYPTION_KEY, aad),
-  );
+  if (previous.secret && (previous.token !== token || previous.chat !== chat))
+    throw Error('Tắt lệnh bot trước khi đổi token hoặc Chat ID.');
+  await storeBot(env, { ...previous, token, chat, enabled: b.enabled });
 }
 export async function settings(env: Env) {
-  const [{ token, chat, enabled }, timing] = await Promise.all([bot(env), schedule(env)]);
-  return { chat, enabled, hasToken: !!token, ...timing };
+  const [{ token, chat, enabled, secret }, timing] = await Promise.all([bot(env), schedule(env)]);
+  return { chat, enabled, commands: !!secret, hasToken: !!token, ...timing };
 }
 export async function findChats(env: Env, input: unknown) {
-  const token = String(input || '').trim() || (await bot(env)).token;
+  const saved = await bot(env);
+  const token = String(input || '').trim() || saved.token;
+  if (saved.secret && token === saved.token) {
+    const chats = await recent(env, saved.secret);
+    if (!chats.some((c) => c.id === saved.chat))
+      chats.push({ id: saved.chat, name: 'Chat đã lưu', ts: Date.now() });
+    return { chats: chats.map(({ id, name }) => ({ id, name })), full: false };
+  }
   if (!token) throw Error('Nhập Bot Token trước khi tìm Chat ID.');
   if (!validToken.test(token)) throw Error('Bot Token không đúng định dạng.');
   // Read a single batch without advancing the bot's update offset or changing its webhook.
@@ -110,4 +118,29 @@ export async function findChats(env: Env, input: unknown) {
     chats.set(id, { id, name: chat.username ? name + ' (@' + chat.username + ')' : name });
   }
   return { chats: [...chats.values()], full: data.result.length === 100 };
+}
+type Recent = { id: string; name: string; ts: number };
+async function recent(env: Env, secret: string): Promise<Recent[]> {
+  const row = await get(env, 'bot-start');
+  if (!row) return [];
+  const data = JSON.parse(await open(row.value, env.ENCRYPTION_KEY, 'bot-start'));
+  return data.secret === secret ? data.chats.filter((c: Recent) => Date.now() - c.ts < 86400000) : [];
+}
+export async function rememberChat(
+  env: Env,
+  chat: { id: number; title?: string; first_name?: string; username?: string },
+) {
+  const { secret } = await bot(env);
+  if (!secret) return;
+  const id = String(chat.id),
+    name = chat.title || chat.first_name || chat.username || 'Telegram';
+  const chats = [
+    { id, name, ts: Date.now() },
+    ...(await recent(env, secret)).filter((c) => c.id !== id),
+  ].slice(0, 10);
+  await save(
+    env,
+    'bot-start',
+    await seal(JSON.stringify({ secret, chats }), env.ENCRYPTION_KEY, 'bot-start'),
+  );
 }

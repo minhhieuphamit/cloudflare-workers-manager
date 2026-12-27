@@ -1,3 +1,4 @@
+import {configure,receive} from './commands';
 import {findChats,settings,saveBot,saveSchedule} from './settings';
 import {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
@@ -11,6 +12,7 @@ const app=new Hono<{Bindings:Env}>();
 const cookie='wm_session';
 const fail=(c:any,message:string,status=400)=>c.json({error:message},status);
 const secure=(url:string)=>new URL(url).protocol==='https:';
+app.post('/telegram/updates',bodyLimit({maxSize:500000}),c=>receive(c.env,c.req.raw));
 app.use('/api/*',bodyLimit({maxSize:750000}));
 app.use('/api/*',async(c,next)=>{
  c.header('Cache-Control','no-store');c.header('X-Content-Type-Options','nosniff');c.header('X-Frame-Options','DENY');
@@ -67,6 +69,11 @@ app.post('/api/tick',async c=>{await tick(c.env);return c.json({ok:true});});
 app.put('/api/settings/telegram',async c=>{await saveBot(c.env,await c.req.json());return c.json({ok:true});});
 app.put('/api/settings/schedule',async c=>{await saveSchedule(c.env,await c.req.json());return c.json({ok:true});});
 app.post('/api/telegram/chats',async c=>c.json(await findChats(c.env,(await c.req.json()).token)));
+app.post('/api/telegram/commands',async c=>{
+ const {enable}=await c.req.json();
+ if(typeof enable!=='boolean')return fail(c,'Thiếu trạng thái lệnh');
+ return c.json(await configure(c.env,new URL(c.req.url).origin,enable));
+});
 app.post('/api/telegram/test',async c=>{if(!await telegram(c.env,'✅ Workers Manager: kiểm tra thông báo thành công.'))return fail(c,'Cần bật thông báo và lưu cấu hình Telegram');return c.json({ok:true});});
 app.put('/api/workers/:id/:name/endpoint',async c=>{const {id,name}=c.req.param();const b=await c.req.json();const url=b.endpoint?validateEndpoint(String(b.endpoint)):null;await withLock(c.env,id,async()=>{await worker(c.env,id,name);return c.env.DB.prepare("UPDATE workers SET endpoint=?,status='unknown',failures=0,alerted=0,checked_at=NULL,latency=NULL,http_status=NULL WHERE account_id=? AND name=?").bind(url,id,name).run()});return c.json({ok:true});});
 app.post('/api/workers/:id/:name/check',async c=>{const {id,name}=c.req.param();return c.json(await withLock(c.env,id,async()=>health(c.env,await worker(c.env,id,name))));});

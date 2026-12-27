@@ -125,6 +125,22 @@ Dữ liệu ví dụ không dùng được thật. Có thể thêm deployToken t
 
 D1 lưu Bot Token và Chat ID dưới dạng mã hóa bằng ENCRYPTION_KEY. Dashboard chỉ trả trạng thái token và Chat ID cho quản trị viên đã đăng nhập. Nếu chưa từng lưu trên giao diện, ứng dụng dùng TELEGRAM_BOT_TOKEN và TELEGRAM_CHAT_ID từ Worker Secrets nếu đã cấu hình. Sau lần lưu đầu tiên, cấu hình D1 được ưu tiên, kể cả khi tắt thông báo.
 
+### Xem báo cáo ngay trong Telegram
+
+Lưu Bot Token và Chat ID cá nhân rồi chọn **Bật lệnh bot**. Worker đăng ký webhook HTTPS và menu riêng cho chat này. Nếu đã có webhook của ứng dụng khác, Manager sẽ dừng để tránh ghi đè. Chỉ người gửi trong chat riêng đã lưu mới nhận được báo cáo.
+
+| Lệnh | Nội dung |
+| --- | --- |
+| /status | Tổng quan, số Worker hoạt động và thời điểm đồng bộ |
+| /workers | Danh sách Worker, HTTP và độ trễ. Dùng /workers 2 để xem trang sau |
+| /worker 1 | Chi tiết theo số thứ tự hoặc tên, ví dụ /worker my-api |
+| /errors | Lỗi kiểm tra, đồng bộ và lỗi thực thi hôm nay |
+| /quota | Requests đã dùng và ngưỡng theo từng tài khoản |
+| /top | 10 Worker có nhiều requests nhất trong ngày |
+| /help | Danh sách lệnh và ví dụ |
+
+Các lệnh đọc dữ liệu đã lưu trong D1. Lệnh và thông báo tự động có thể bật tắt độc lập. Chọn **Tắt lệnh bot** trước khi đổi token hoặc Chat ID. Khi webhook Manager đang bật, **Tìm Chat ID** hiển thị chat đã lưu và tối đa 10 chat đã gửi /start trong 24 giờ gần đây. Tên và ID được mã hóa trong D1, không lưu nội dung tin nhắn.
+
 ## 7. Chu kỳ giám sát
 
 Vào **Cài đặt → Chu kỳ giám sát**, chỉnh thông số rồi bấm **Lưu chu kỳ**. Không cần deploy lại. Các giá trị áp dụng cho toàn bộ tài khoản từ lượt xử lý tiếp theo.

@@ -14,8 +14,19 @@ const env={DB,ADMIN_PASSWORD:'local-smoke-password-12345',SESSION_SECRET:'local-
 const id='a'.repeat(32),name='test-worker',day=new Date().toISOString().slice(0,10);
 const testBot='123456:'+ 'x'.repeat(35);
 let updates=[{message:{chat:{id:123,first_name:'Lan'},text:'private'}},{message:{chat:{id:-12,title:'Group'}}},{message:{chat:{id:123,first_name:'Lan'}}}];
+let hook={},menu=[];
 const original=globalThis.fetch;
 globalThis.fetch=async(url,opts)=>{
+ if(url.startsWith('https://api.telegram.org/bot'+testBot+'/')){
+ const method=url.split('/').pop(),data=JSON.parse(opts.body);
+ if(method==='setWebhook')hook=data;
+ if(method==='setMyCommands')menu=data.commands;
+ if(method==='deleteWebhook')hook={};
+ if(method==='deleteMyCommands')menu=[];
+ if(method==='getWebhookInfo')return Response.json({ok:true,result:{url:hook.url||''}});
+ if(method==='getMyCommands')return Response.json({ok:true,result:menu});
+ if(['setWebhook','setMyCommands','deleteWebhook','deleteMyCommands'].includes(method))return Response.json({ok:true,result:true});
+ }
  if(url==='https://api.telegram.org/bot'+testBot+'/getUpdates'){
   assert.deepEqual(JSON.parse(opts.body),{limit:100,timeout:0});
   return updates?Response.json({ok:true,result:updates}):new Response('',{status:409});
@@ -72,6 +83,27 @@ try{
  assert.equal((await request('/workers/'+id+'/'+name+'/endpoint','PUT',{endpoint:'https://test.sub.workers.dev/health'})).status,200);
  assert.equal((await request('/workers/'+id+'/'+name+'/check','POST')).json.status,'up');
  assert.equal((await request('/workers/'+id+'/'+name+'/source','PUT',{code:'alert(1)',confirm:name,revision:'x'})).status,400);
+ assert.equal((await request('/settings/telegram','PUT',{chat:'12345',enabled:true})).status,200);
+ const enable=await request('/telegram/commands','POST',{enable:true});
+ assert.equal(enable.json.active,true);
+ assert.equal(menu.length,7);
+ assert.equal((await prefs()).commands,true);
+ assert.equal(JSON.stringify(await prefs()).includes(hook.secret_token),false);
+ const send=(text,from=12345,secret=hook.secret_token,type='private')=>app.fetch(new Request('https://local.example/telegram/updates',{method:'POST',headers:{'Content-Type':'application/json','X-Telegram-Bot-Api-Secret-Token':secret},body:JSON.stringify({message:{text,from:{id:from},chat:{id:12345,type}}})}),env,{});
+ assert.equal((await send('/status',12345,'bad')).status,403);
+ assert.equal(await (await send('/status',987)).text(),'OK');
+ assert.equal(await (await send('/status',12345,hook.secret_token,'group')).text(),'OK');
+ for(const item of menu){
+ const reply=await (await send('/'+item.command)).json();
+ assert.equal(reply.chat_id,'12345');
+ assert.equal(reply.method,'sendMessage');
+ assert.ok(reply.text&&!reply.text.includes(testBot));
+ }
+ assert.match((await (await send('/worker 1')).json()).text,/test-worker/);
+ await send('/start');
+ assert.equal((await lookup()).json.chats[0].id,'12345');
+ assert.equal((await request('/telegram/commands','POST',{enable:false})).json.active,false);
+ assert.equal((await prefs()).commands,false);
  assert.equal((await request('/accounts/'+id,'DELETE')).status,200);
  result=await request('/dashboard');assert.equal(result.json.workers.length,0);
  assert.equal((await request('/logout','POST')).status,200);

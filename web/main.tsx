@@ -1452,6 +1452,7 @@ type Preferences = {
   chat: string;
   enabled: boolean;
   hasToken: boolean;
+  commands: boolean;
   syncMinutes: number;
   healthMinutes: number;
   accounts: number;
@@ -1605,6 +1606,27 @@ function SettingsForms({
             onClick={() => run(() => api('/telegram/test', 'POST'), 'Đã gửi tin nhắn thử', false)}
           >
             Gửi tin nhắn thử
+          </button>
+        </div>
+        <div>
+          <strong>Lệnh Telegram · {config.commands ? 'Đang bật' : 'Đang tắt'}</strong>
+          <small>
+            Chỉ chat cá nhân đã lưu có thể xem báo cáo. Gõ /help để xem lệnh. Tắt lệnh trước khi đổi token
+            hoặc Chat ID.
+          </small>
+          <button
+            type="button"
+            className="secondary"
+            style={{ marginTop: 10 }}
+            disabled={dirty || looking || busy || !config.hasToken || !/^\d+$/.test(config.chat)}
+            onClick={() =>
+              run(
+                () => api('/telegram/commands', 'POST', { enable: !config.commands }),
+                config.commands ? 'Đã tắt lệnh bot' : 'Đã bật lệnh bot',
+              )
+            }
+          >
+            {config.commands ? 'Tắt lệnh bot' : 'Bật lệnh bot'}
           </button>
         </div>
       </form>

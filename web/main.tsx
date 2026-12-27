@@ -1,3 +1,4 @@
+import { today, type Hourly } from './today';
 import React, { useEffect, useState, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -64,7 +65,15 @@ type E = {
   worker: string | null;
   message: string;
 };
-type Data = { accounts: A[]; workers: W[]; events: E[]; day: string; settings?: Preferences };
+type Data = {
+  hourly?: Record<string, Hourly>;
+  unknown?: number;
+  accounts: A[];
+  workers: W[];
+  events: E[];
+  day: string;
+  settings?: Preferences;
+};
 const empty: Data = { accounts: [], workers: [], events: [], day: '' };
 function errorRate(errors: number, requests: number) {
   if (!requests) return '—';
@@ -140,6 +149,34 @@ function Modal({
     </dialog>
   );
 }
+type LivePacket = { snapshot: Data; reports: { id: string; series: Hourly | null }[] };
+function mergeLive(snapshot: Data, cache: Record<string, Hourly>): Data {
+  const hourly: Record<string, Hourly> = {};
+  const totals = new Map<string, NonNullable<ReturnType<typeof today>>>();
+  let unknown = 0;
+  const accounts = snapshot.accounts.map((a) => {
+    const h = cache[a.id];
+    if (!a.enabled || !h || h.end < (a.synced_at || 0) * 1000 || Date.now() - h.end > 10 * 60_000) return a;
+    const t = today(h, snapshot.day);
+    if (!t) return a;
+    hourly[a.id] = h;
+    totals.set(a.id, t);
+    unknown += t.unknown;
+    return { ...a, requests: t.requests, errors: t.errors, metrics_day: snapshot.day };
+  });
+  const workers = snapshot.workers.map((w) => {
+    const t = totals.get(w.account_id);
+    if (!t) return w;
+    const entry = t.scripts.get(w.name);
+    return {
+      ...w,
+      requests: entry?.requests ?? null,
+      errors: entry?.errors ?? null,
+      metrics_day: snapshot.day,
+    };
+  });
+  return { ...snapshot, accounts, workers, hourly, unknown };
+}
 function App() {
   const [theme, setTheme] = useState(
     () =>
@@ -174,9 +211,11 @@ function App() {
     [importResult, setImportResult] = useState<any[]>([]);
   const detailGeneration = useRef(0);
   const [updated, setUpdated] = useState(0);
+  const cache = useRef<Record<string, Hourly>>({});
+  const [live, setLive] = useState('Đang kết nối');
   const load = async () => {
     const d = await api<Data>('/dashboard');
-    setData(d);
+    setData(mergeLive(d, cache.current));
     setUpdated(Date.now());
   };
   useEffect(() => {
@@ -189,8 +228,85 @@ function App() {
   }, []);
   useEffect(() => {
     if (auth !== 'ok') return;
-    const timer = setInterval(() => load().catch((e) => setNotice(e.message)), 60000);
-    return () => clearInterval(timer);
+    let ws: WebSocket | undefined,
+      retry = 0,
+      timer: number | undefined,
+      watch: number | undefined,
+      stopped = false;
+    const clear = () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(watch);
+      const old = ws;
+      ws = undefined;
+      old?.close();
+    };
+    const connect = () => {
+      clear();
+      if (stopped || document.hidden) return;
+      setLive('Đang kết nối');
+      const socket = new WebSocket(
+        (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/live',
+      );
+      ws = socket;
+      const watchdog = () => {
+        window.clearTimeout(watch);
+        watch = window.setTimeout(() => socket.close(), 95000);
+      };
+      watchdog();
+      socket.onmessage = (e) => {
+        if (ws !== socket) return;
+        const { snapshot, reports } = JSON.parse(e.data) as LivePacket;
+        retry = 0;
+        watchdog();
+        for (const { id, series } of reports)
+          if (series) cache.current[id] = series;
+          else delete cache.current[id];
+        const merged = mergeLive(snapshot, cache.current);
+        cache.current = merged.hourly || {};
+        setData(merged);
+        setUpdated(Date.now());
+        setLive(
+          reports.some((r) => !r.series)
+            ? 'Có lỗi Analytics'
+            : reports.length
+              ? 'Đã kết nối'
+              : 'Chưa bật giám sát',
+        );
+      };
+      socket.onclose = async (e) => {
+        if (ws !== socket || stopped) return;
+        if (e.code === 4001) {
+          setAuth('login');
+          return;
+        }
+        setLive('Đang kết nối lại');
+        if (retry === 0 || retry >= 5)
+          try {
+            await load();
+          } catch (err) {
+            if ((err as Error).message === 'Vui lòng đăng nhập') {
+              setAuth('login');
+              return;
+            }
+          }
+        if (ws === socket && !stopped)
+          timer = window.setTimeout(connect, Math.min(60000, 2000 * 2 ** retry++));
+      };
+    };
+    const visibility = () => {
+      if (document.hidden) {
+        clear();
+        setLive('Tạm dừng');
+      } else connect();
+    };
+    connect();
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      stopped = true;
+      clear();
+      cache.current = {};
+      document.removeEventListener('visibilitychange', visibility);
+    };
   }, [auth]);
   const run = async (fn: () => Promise<any>, message = '', refresh = true) => {
     setBusy(true);
@@ -419,7 +535,10 @@ function App() {
                   <Status w={w} />
                 </td>
                 <td data-label="HTTP">{w.http_status ?? '—'}</td>
-                <td data-label="Requests">{num(w.metrics_day === data.day ? w.requests : null)}</td>
+                <td data-label="Requests">
+                  {num(w.metrics_day === data.day ? w.requests : null)}
+                  {data.hourly?.[w.account_id] && <small>{clock(data.hourly[w.account_id].end)}</small>}
+                </td>
                 <td data-label="Lỗi" className={w.metrics_day === data.day && w.errors ? 'red' : ''}>
                   {num(w.metrics_day === data.day ? w.errors : null)}
                 </td>
@@ -625,6 +744,15 @@ function App() {
             </div>
           )}
           {error && !accountModal && !workerModal && !importModal && <div className="error-box">{error}</div>}
+          {['dashboard', 'workers', 'accounts', 'charts'].includes(page) && (
+            <div className="live-line" role="status">
+              <b className={live === 'Đã kết nối' ? 'green' : 'neutral'}>
+                <span className="dot" /> {live}
+              </b>
+              <span>Analytics · mỗi phút, tối đa 5 tài khoản/lượt · số liệu có thể trễ</span>
+              {!!data.unknown && <span>{num(data.unknown)} requests hôm nay chưa xác định Worker</span>}
+            </div>
+          )}
           {page === 'charts' && <Charts data={data} open={openWorker} />}
           {page === 'dashboard' && (
             <>
@@ -1233,11 +1361,7 @@ function AccountForm({
 }
 createRoot(document.getElementById('root')!).render(<App />);
 const hourMs = 3600000;
-type Hourly = {
-  start: number;
-  end: number;
-  rows: { name: string; hour: number; requests: number; errors: number }[];
-};
+
 const clock = (ms: number) =>
   new Date(ms).toLocaleTimeString('vi-VN', {
     hour: '2-digit',
@@ -1299,7 +1423,13 @@ function Charts({ data, only, open }: { data: Data; only?: W; open?: (w: W) => v
         return group.length ? (
           <section className="chart-group" key={a.id}>
             {id === 'all' && <h2>{a.name}</h2>}
-            <AccountCharts id={a.id} version={version} workers={group} open={open} />
+            <AccountCharts
+              incoming={data.hourly?.[a.id]}
+              id={a.id}
+              version={version}
+              workers={group}
+              open={open}
+            />
           </section>
         ) : null;
       })}
@@ -1307,20 +1437,23 @@ function Charts({ data, only, open }: { data: Data; only?: W; open?: (w: W) => v
   );
 }
 function AccountCharts({
+  incoming,
   id,
   version,
   workers,
   open,
 }: {
   id: string;
+  incoming?: Hourly;
   version: number;
   workers: W[];
   open?: (w: W) => void;
 }) {
-  const [result, set] = useState<Hourly>(),
+  const [manual, set] = useState<Hourly>(),
     [error, fail] = useState('');
   useEffect(() => {
     let active = true;
+    if (incoming && version === 0) return;
     set(undefined);
     fail('');
     if (id)
@@ -1335,6 +1468,7 @@ function AccountCharts({
       active = false;
     };
   }, [id, version]);
+  const result = incoming && incoming.end > (manual?.end || 0) ? incoming : manual;
   const series = new Map<string, number[][]>();
   if (result)
     for (const r of result.rows) {
@@ -1351,7 +1485,7 @@ function AccountCharts({
     }
   return (
     <>
-      {error ? (
+      {error && !result ? (
         <div className="error-box">{error}</div>
       ) : !result ? (
         <p role="status">Đang tải Cloudflare Analytics…</p>

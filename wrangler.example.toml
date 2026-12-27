@@ -18,3 +18,10 @@ crons = ["*/5 * * * *"]
 [vars]
 ACCOUNT_BATCH = "3"
 HEALTH_BATCH = "8"
+
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveHub"
+[[migrations]]
+tag = "live-v1"
+new_sqlite_classes = ["LiveHub"]

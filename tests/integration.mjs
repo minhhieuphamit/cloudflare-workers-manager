@@ -52,6 +52,15 @@ try{
  const auth=await request('/login','POST',{password:env.ADMIN_PASSWORD});
  assert.equal(auth.status,200);cookie=auth.headers.get('Set-Cookie').split(';')[0];assert.match(auth.headers.get('Set-Cookie'),/HttpOnly/i);
 
+ assert.equal((await request('/live')).status,426);
+ const {LiveHub}=await import(pathToFileURL(resolve(process.argv[2]||'.test-bundle/index.js')).href);
+ const frames=[];let alarms=0,clients=[];
+ const hub=new LiveHub({getWebSockets:()=>clients,storage:{async setAlarm(){alarms++},async get(){}}},env);
+ await hub.alarm();assert.equal(alarms,0);
+ const socket={readyState:1,deserializeAttachment:()=>({expires:Date.now()+8000}),send:x=>frames.push(x)};
+ let expired=false;
+ clients=[socket,socket,{deserializeAttachment:()=>({expires:1}),close:()=>{expired=true}}];
+ await hub.alarm();assert.equal(alarms,1);assert.equal(frames.length,2);assert.equal(frames[0],frames[1]);assert.ok(expired);
  const prefs=async()=> (await request('/dashboard')).json.settings;
  assert.equal((await prefs()).syncMinutes,15);
  const lookup=(token='')=>request('/telegram/chats','POST',{token});

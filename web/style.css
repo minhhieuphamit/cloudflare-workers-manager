@@ -1054,3 +1054,17 @@ form.settings > button {
   border-color: currentColor;
   background: var(--sub);
 }
+.live-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 16px;
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.live-line b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

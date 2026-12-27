@@ -1,3 +1,5 @@
+export {LiveHub} from './live';
+import {dashboard} from './live';
 import {configure,receive} from './commands';
 import {findChats,settings,saveBot,saveSchedule} from './settings';
 import {Hono} from 'hono';
@@ -38,12 +40,13 @@ app.post('/api/login',async c=>{
 });
 app.post('/api/logout',c=>{deleteCookie(c,cookie,{path:'/',secure:secure(c.req.url),sameSite:'Strict'});return c.json({ok:true});});
 app.get('/api/session',c=>c.json({ok:true}));
-app.get('/api/dashboard',async c=>{
- const [accounts,workers,events]=await Promise.all([
- c.env.DB.prepare('SELECT id,name,quota,enabled,synced_at,error,analytics_error,requests,errors,metrics_day,deploy_token IS NOT NULL AS can_deploy FROM accounts ORDER BY name').all(),
- c.env.DB.prepare('SELECT w.*,a.name AS account_name FROM workers w JOIN accounts a ON a.id=w.account_id ORDER BY a.name,w.name').all(),
- c.env.DB.prepare('SELECT e.*,a.name AS account_name FROM events e LEFT JOIN accounts a ON e.account_id=a.id ORDER BY e.id DESC LIMIT 200').all()]);
- return c.json({accounts:accounts.results,workers:workers.results,events:events.results,day:utcDay(),settings:await settings(c.env)});
+app.get('/api/dashboard',async c=>c.json(await dashboard(c.env)));
+app.get('/api/live',async c=>{
+ if(c.req.header('Upgrade')?.toLowerCase()!=='websocket')return fail(c,'WebSocket required',426);
+ if(c.req.header('Origin')!==new URL(c.req.url).origin)return fail(c,'Origin không hợp lệ',403);
+ const hub=c.env.LIVE;
+ const expires=getCookie(c,cookie)!.split('.')[0];
+ return hub.get(hub.idFromName('dashboard')).fetch('https://internal/live',{headers:{Upgrade:'websocket','x-session-expiry':expires}});
 });
 async function saveAccount(env:Env,b:any){
  const id=String(b.id||'').trim(),name=String(b.name||'').trim(),token=String(b.token||'').trim(),edit=b.useTokenForDeploy===true?token:String(b.deployToken||'').trim(),quota=Number(b.quota||100000);

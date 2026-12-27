@@ -114,6 +114,15 @@ Dữ liệu ví dụ không dùng được thật. Có thể thêm deployToken t
 - **Telegram:** thiết lập ở phần 6. Cảnh báo sức khỏe sau 3 lần lỗi liên tiếp, phục hồi, quota vượt 80% và 95% theo UTC, chống lặp theo trạng thái/ngày. Nếu gửi Telegram lỗi có thể thử lại lần tiếp theo.
 - **Giới hạn:** 500 Worker/tài khoản cho đồng bộ. Không thiết kế cho hàng nghìn Worker. Mỗi Cron chỉ quét lô nhỏ; có lock D1 chống chạy đồng thời. Không hứa luôn nằm trong gói Free: tùy số lượng, D1 rows, thời gian CPU, số subrequest, Analytics, log và hạn mức hiện tại. Quota Manager riêng không phải quota tổng của những nick khác.
 
+### Theo dõi gần thời gian thực
+
+Dashboard nhận dữ liệu qua WebSocket dùng chung một Durable Object. Khi có tab đang hiển thị, hệ thống lấy Analytics khoảng mỗi phút cho tối đa 5 tài khoản bật giám sát, luân phiên nếu có nhiều hơn. Các biểu đồ dùng chung dữ liệu này. WebSocket tự kết nối lại khi gián đoạn và ngừng lấy Analytics khi không còn tab đang xem.
+
+Cloudflare Analytics có thể cập nhật trễ. Requests chưa xác định Worker được hiển thị riêng và tính trong tổng tài khoản. Dữ liệu trực tiếp chỉ hiển thị trên web. Bot Telegram, cảnh báo và kiểm tra URL vẫn theo lịch giám sát. Mở dashboard lâu có thể tăng số lượt gọi Analytics.
+
+Nếu nâng cấp bản cục bộ, hãy sao chép hai khối `[[durable_objects.bindings]]` và `[[migrations]]` từ wrangler.example.toml sang wrangler.toml. GitHub Actions tự dùng file mẫu.
+
+
 ## 6. Cấu hình Telegram trên dashboard
 
 1. Tạo bot bằng [@BotFather](https://t.me/BotFather). Mở cuộc trò chuyện với bot và bấm **Start**, hoặc thêm bot vào nhóm đích. Với kênh, cấp quyền đăng tin cho bot.
@@ -200,4 +209,5 @@ Cấu hình tại Settings → Secrets and variables → Actions → Repository 
 - D1_DATABASE_ID — UUID database D1 đã khởi tạo và áp dụng migrations.
 
 Workflow dùng wrangler.example.toml để tạo cấu hình tạm. File wrangler.toml riêng trên máy được Git bỏ qua. Khi thay đổi cấu hình chung, cập nhật cả file mẫu. Migrations D1 vẫn chạy thủ công. Giữ ADMIN_PASSWORD, ENCRYPTION_KEY và SESSION_SECRET trong Cloudflare Workers Secrets.
+
 

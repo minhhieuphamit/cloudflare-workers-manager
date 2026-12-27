@@ -2,7 +2,7 @@ import {bot,schedule} from './settings';
 import {cf,accountPath,metrics,utcDay,validateEndpoint} from './cf';
 import {withLock,AccountBusy} from './lock';
 import {open} from './security';
-export interface Env { DB:D1Database; ASSETS:Fetcher; ADMIN_PASSWORD:string; ENCRYPTION_KEY:string; SESSION_SECRET:string; TELEGRAM_BOT_TOKEN?:string; TELEGRAM_CHAT_ID?:string; ACCOUNT_BATCH?:string; HEALTH_BATCH?:string }
+export interface Env { LIVE:DurableObjectNamespace; DB:D1Database; ASSETS:Fetcher; ADMIN_PASSWORD:string; ENCRYPTION_KEY:string; SESSION_SECRET:string; TELEGRAM_BOT_TOKEN?:string; TELEGRAM_CHAT_ID?:string; ACCOUNT_BATCH?:string; HEALTH_BATCH?:string }
 export type Account={id:string;name:string;token:string;deploy_token:string|null;quota:number;metrics_day:string|null;alerted_level:number;enabled:number};
 export type Worker={account_id:string;name:string;endpoint:string|null;failures:number;alerted:number;status:string};
 export const now=()=>Math.floor(Date.now()/1000);

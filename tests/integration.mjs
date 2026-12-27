@@ -9,12 +9,14 @@ const {default:app}=await import(pathToFileURL(resolve(process.argv[2]||'.test-b
 const db=new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../migrations/0001_init.sql',import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0002_settings.sql',import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0003_analytics.sql',import.meta.url),'utf8'));
 const DB={prepare(sql){let args=[];const q={bind(...a){args=a;return q},async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){const r=db.prepare(sql).run(...args);return{meta:{changes:r.changes}}}};return q},async batch(queries){db.exec('BEGIN');try{const result=[];for(const q of queries)result.push(await q.run());db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}};
 const env={DB,ADMIN_PASSWORD:'local-smoke-password-12345',SESSION_SECRET:'local-smoke-session-secret-123456789',ENCRYPTION_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64')};
 const id='a'.repeat(32),name='test-worker',day=new Date().toISOString().slice(0,10);
 const testBot='123456:'+ 'x'.repeat(35);
 let updates=[{message:{chat:{id:123,first_name:'Lan'},text:'private'}},{message:{chat:{id:-12,title:'Group'}}},{message:{chat:{id:123,first_name:'Lan'}}}];
 let hook={},menu=[];
+let daily=0,live=0,inventory=0;
 const original=globalThis.fetch;
 globalThis.fetch=async(url,opts)=>{
  if(url.startsWith('https://api.telegram.org/bot'+testBot+'/')){
@@ -33,6 +35,18 @@ globalThis.fetch=async(url,opts)=>{
  }
  if(url==='https://api.telegram.org/bot'+testBot+'/sendMessage')return Response.json({ok:true});
  const u=String(url);
+ if(u.endsWith('/graphql')){
+ if(JSON.parse(opts.body).query.includes('datetimeHour')){
+ live++;
+ const datetimeHour=new Date(Math.floor(Date.now()/3600000)*3600000).toISOString();
+ return Response.json({data:{viewer:{accounts:[{workersInvocationsAdaptive:[
+ {dimensions:{scriptName:name,datetimeHour},sum:{requests:222,errors:1}},
+ {dimensions:{scriptName:'__unknown__',datetimeHour},sum:{requests:11,errors:0}}
+ ]}]}}});
+ }
+ daily++;
+ }
+ if(u.endsWith('/workers/scripts'))inventory++;
  if(u.endsWith('/workers/scripts'))return Response.json({success:true,result:[{id:name,modified_on:new Date().toISOString()}]});
  if(u.endsWith('/graphql'))return Response.json({data:{viewer:{accounts:[{workersInvocationsAdaptive:[{dimensions:{scriptName:name},sum:{requests:123,errors:4}}]}]}}});
  if(u==='https://test.sub.workers.dev/health')return new Response('ok',{status:200});
@@ -63,14 +77,18 @@ try{
  await hub.alarm();assert.equal(alarms,1);assert.equal(frames.length,2);assert.equal(frames[0],frames[1]);assert.ok(expired);
  const prefs=async()=> (await request('/dashboard')).json.settings;
  assert.equal((await prefs()).syncMinutes,15);
+ assert.equal((await prefs()).autoBatch,true);
+ assert.equal((await prefs()).liveSeconds,60);
  const lookup=(token='')=>request('/telegram/chats','POST',{token});
  assert.equal((await lookup()).status,400);
  assert.deepEqual((await lookup(testBot)).json,{chats:[{id:'123',name:'Lan'},{id:'-12',name:'Group'}],full:false});
  assert.equal((await prefs()).hasToken,false);
- const schedule={accounts:4,checks:7,healthMinutes:10,syncMinutes:25};
+ const schedule={liveSeconds:30,autoBatch:false,accounts:4,checks:7,healthMinutes:10,syncMinutes:25};
  assert.equal((await request('/settings/schedule','PUT',{...schedule,healthMinutes:7})).status,400);
  assert.equal((await request('/settings/schedule','PUT',schedule)).status,200);
  assert.equal((await prefs()).healthMinutes,10);
+ assert.equal((await prefs()).liveSeconds,30);
+ assert.equal((await request('/settings/schedule','PUT',{...schedule,liveSeconds:0})).status,400);
  assert.equal((await request('/settings/telegram','PUT',{token:testBot,chat:'-12345',enabled:true})).status,200);
  assert.equal((await lookup()).json.chats.length,2);
  updates=[];assert.deepEqual((await lookup()).json.chats,[]);
@@ -93,6 +111,18 @@ try{
  assert.equal((await request('/workers/'+id+'/'+name+'/check','POST')).json.status,'up');
  assert.equal((await request('/workers/'+id+'/'+name+'/source','PUT',{code:'alert(1)',confirm:name,revision:'x'})).status,400);
  assert.equal((await request('/settings/telegram','PUT',{chat:'12345',enabled:true})).status,200);
+ await hub.alarm();
+ assert.equal(live,1);
+ const liveData=(await request('/dashboard')).json;
+ assert.equal(liveData.accounts[0].requests,233);
+ assert.equal(liveData.accounts[0].unknown_requests,11);
+ assert.equal(liveData.workers[0].requests,222);
+ assert.equal(liveData.workers[0].errors,1);
+ const beforeTick=inventory;
+ db.exec('UPDATE accounts SET attempted_at=0; UPDATE workers SET checked_at=0');
+ assert.equal((await request('/tick','POST')).status,200);
+ assert.equal(daily,1);assert.equal(inventory,beforeTick+1);
+ assert.ok((await request('/dashboard')).json.workers[0].checked_at>0);
  const enable=await request('/telegram/commands','POST',{enable:true});
  assert.equal(enable.json.active,true);
  assert.equal(menu.length,7);
@@ -109,6 +139,11 @@ try{
  assert.ok(reply.text&&!reply.text.includes(testBot));
  }
  assert.match((await (await send('/worker 1')).json()).text,/test-worker/);
+ assert.match((await (await send('/quota')).json()).text,/233/);
+ db.exec('UPDATE accounts SET attempted_at=0,analytics_at=1');
+ assert.equal((await request('/tick','POST')).status,200);
+ assert.equal(daily,2);
+ assert.equal((await request('/dashboard')).json.accounts[0].requests,123);
  await send('/start');
  assert.equal((await lookup()).json.chats[0].id,'12345');
  assert.equal((await request('/telegram/commands','POST',{enable:false})).json.active,false);

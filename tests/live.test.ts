@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { today } from '../web/today.ts';
+import { today } from '../src/today.ts';
 const day = '2026-12-27',
   midnight = Date.parse(day + 'T00:00:00Z');
 test('Live Analytics crosses UTC midnight without attributing unknown traffic', () => {

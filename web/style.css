@@ -1068,3 +1068,11 @@ form.settings > button {
   align-items: center;
   gap: 6px;
 }
+.batch-settings summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.batch-settings label,
+.batch-settings small {
+  margin-top: 12px;
+}

@@ -116,9 +116,9 @@ Dữ liệu ví dụ không dùng được thật. Có thể thêm deployToken t
 
 ### Theo dõi gần thời gian thực
 
-Dashboard nhận dữ liệu qua WebSocket dùng chung một Durable Object. Khi có tab đang hiển thị, hệ thống lấy Analytics khoảng mỗi phút cho tối đa 5 tài khoản bật giám sát, luân phiên nếu có nhiều hơn. Các biểu đồ dùng chung dữ liệu này. WebSocket tự kết nối lại khi gián đoạn và ngừng lấy Analytics khi không còn tab đang xem.
+Khi có người xem, các tab nhận cùng dữ liệu WebSocket từ một Durable Object. Mặc định mỗi 60 giây, hệ thống lấy số liệu theo giờ, cộng các mốc từ 00:00 UTC (07:00 giờ Việt Nam) và ghi vào D1. Dashboard, lệnh Telegram và cảnh báo hạn mức dùng chung số liệu. Requests mang tên `__unknown__` chỉ tính vào tổng tài khoản. Cloudflare Analytics có thể trễ.
 
-Cloudflare Analytics có thể cập nhật trễ. Requests chưa xác định Worker được hiển thị riêng và tính trong tổng tài khoản. Dữ liệu trực tiếp chỉ hiển thị trên web. Bot Telegram, cảnh báo và kiểm tra URL vẫn theo lịch giám sát. Mở dashboard lâu có thể tăng số lượt gọi Analytics.
+Khi không còn tab hiển thị, WebSocket dừng cập nhật. Cron vẫn đồng bộ danh sách Worker, bỏ qua truy vấn Analytics nếu số liệu trong ngày còn mới và lấy lại khi đến hạn. Nút **Đồng bộ** của từng tài khoản vẫn cho phép cập nhật ngay. Kiểm tra URL và cảnh báo tình trạng Worker chạy theo lịch riêng.
 
 Nếu nâng cấp bản cục bộ, hãy sao chép hai khối `[[durable_objects.bindings]]` và `[[migrations]]` từ wrangler.example.toml sang wrangler.toml. GitHub Actions tự dùng file mẫu.
 
@@ -156,14 +156,17 @@ Vào **Cài đặt → Chu kỳ giám sát**, chỉnh thông số rồi bấm **
 
 | Thông số | Mặc định | Giá trị cho phép |
 | --- | ---: | --- |
-| Đồng bộ tài khoản | 15 phút | 5–1.440 phút, bước 5 |
+| Cập nhật khi đang xem | 60 giây | 30, 60 hoặc 120 giây |
+| Đồng bộ nền | 15 phút | 5–1.440 phút, bước 5 |
 | Kiểm tra URL | 5 phút | 5–1.440 phút, bước 5 |
-| Tài khoản mỗi lượt | 3 | 1–5 |
-| URL mỗi lượt | 8 | 1–12 |
+| Tài khoản mỗi lượt | Tự động | 1–5 |
+| URL mỗi lượt | Tự động | 1–12 |
+
+**Cài đặt nâng cao** mặc định tự xử lý tối đa 5 tài khoản và 12 URL mỗi lượt. Bỏ chọn chế độ tự động để giới hạn thủ công. Bản nâng cấp giữ giới hạn đã lưu trước đó. WebSocket luân phiên tài khoản nên mỗi tài khoản có thể phải chờ nhiều lượt. Chọn 30 giây sẽ tăng số lượt gọi Analytics và ghi D1 khi dashboard mở.
 
 Cron chạy mỗi 5 phút và chọn các mục đã đến hạn, ưu tiên mục chờ lâu nhất. Chu kỳ đã chọn là khoảng thời gian tối thiểu giữa hai lần xử lý. Ví dụ, nếu 20 URL cùng đến hạn và mỗi lượt kiểm tra 8 URL, hệ thống cần ít nhất 3 lượt. Kiểm tra URL tạo yêu cầu GET thật đến Worker đích.
 
-**Nâng cấp từ bản cũ** — Chạy `npm run db:remote` trước khi triển khai để tạo bảng manager_settings bằng migration 0002_settings.sql. Với D1 cục bộ, chạy `npm run db:local`. Cấu hình D1 được giữ qua các lần deploy dùng cùng database và khóa mã hóa.
+**Nâng cấp từ bản cũ** — Chạy `npm run db:remote` trước khi triển khai để áp dụng các migration còn thiếu. Bản 0003_analytics.sql thêm thời điểm cập nhật Analytics và số requests chưa xác định vào bảng accounts. Với D1 cục bộ, chạy `npm run db:local`. Cấu hình D1 được giữ qua các lần deploy dùng cùng database và khóa mã hóa.
 
 
 ## 8. Bảo mật và vận hành
@@ -189,6 +192,8 @@ src/index.ts       Hono API, login, quản lý tài khoản
 src/security.ts    Mã hóa, xác thực session
 src/cf.ts          Cloudflare API & Analytics
 src/settings.ts    Lưu cấu hình giám sát và Telegram trong D1
+src/live.ts        WebSocket và cập nhật trực tiếp
+src/today.ts       Tổng hợp Analytics theo ngày UTC
 src/monitor.ts     Cron, kiểm tra health, Telegram
 src/editor.ts      Xem và cập nhật code
 web/main.tsx       React dashboard
@@ -200,7 +205,7 @@ wrangler.example.toml  Workers, assets, D1, cron
 
 ## CI/CD với GitHub Actions
 
-Pull request vào main chỉ chạy kiểm tra TypeScript, unit test và build. Khi push hoặc merge vào main, GitHub chạy lại các bước này rồi deploy Worker nếu tất cả đều đạt. Có thể chạy lại từ Actions → Workers Manager → Run workflow trên main. Commit chỉ ở máy cá nhân chưa kích hoạt pipeline.
+Pull request vào main chạy kiểm tra TypeScript, unit test, kiểm thử tích hợp giả lập và build. Khi push hoặc merge vào main, GitHub chạy lại các bước này rồi deploy Worker nếu tất cả đều đạt. Có thể chạy lại từ Actions → Workers Manager → Run workflow trên main. Commit chỉ ở máy cá nhân chưa kích hoạt pipeline.
 
 Cấu hình tại Settings → Secrets and variables → Actions → Repository secrets.
 
@@ -209,5 +214,3 @@ Cấu hình tại Settings → Secrets and variables → Actions → Repository 
 - D1_DATABASE_ID — UUID database D1 đã khởi tạo và áp dụng migrations.
 
 Workflow dùng wrangler.example.toml để tạo cấu hình tạm. File wrangler.toml riêng trên máy được Git bỏ qua. Khi thay đổi cấu hình chung, cập nhật cả file mẫu. Migrations D1 vẫn chạy thủ công. Giữ ADMIN_PASSWORD, ENCRYPTION_KEY và SESSION_SECRET trong Cloudflare Workers Secrets.
-
-

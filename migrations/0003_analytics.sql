@@ -1,0 +1,2 @@
+ALTER TABLE accounts ADD COLUMN analytics_at INTEGER;
+ALTER TABLE accounts ADD COLUMN unknown_requests INTEGER NOT NULL DEFAULT 0;

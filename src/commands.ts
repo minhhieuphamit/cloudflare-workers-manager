@@ -66,7 +66,7 @@ export async function report(env: Env, text: string) {
   const day = utcDay();
   const accounts = (
     await env.DB.prepare(
-      'SELECT name,quota,requests,errors,metrics_day,synced_at,(error IS NOT NULL OR analytics_error IS NOT NULL) AS failed FROM accounts ORDER BY name,id',
+      'SELECT name,quota,requests,errors,metrics_day,analytics_at AS synced_at,(error IS NOT NULL OR analytics_error IS NOT NULL) AS failed FROM accounts ORDER BY name,id',
     ).all<Account>()
   ).results;
   const valid = (r: Account) => r.metrics_day === day && r.requests != null;
@@ -93,7 +93,7 @@ export async function report(env: Env, text: string) {
     );
   const workers = (
     await env.DB.prepare(
-      'SELECT w.name,a.name AS account,w.status,w.checked_at,w.http_status,w.latency,w.endpoint IS NOT NULL AS configured,w.requests,w.errors,w.metrics_day,a.synced_at FROM workers w JOIN accounts a ON a.id=w.account_id ORDER BY a.name,w.name,a.id',
+      'SELECT w.name,a.name AS account,w.status,w.checked_at,w.http_status,w.latency,w.endpoint IS NOT NULL AS configured,w.requests,w.errors,w.metrics_day,a.analytics_at AS synced_at FROM workers w JOIN accounts a ON a.id=w.account_id ORDER BY a.name,w.name,a.id',
     ).all<W>()
   ).results;
   const status = (w: W) => (w.status === 'up' ? '🟢' : w.status === 'down' ? '🔴' : '⚪');

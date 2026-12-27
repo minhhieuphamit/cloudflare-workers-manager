@@ -1,4 +1,4 @@
-import { today, type Hourly } from './today';
+import type { Hourly } from '../src/today';
 import React, { useEffect, useState, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -38,6 +38,8 @@ type A = {
   errors: number | null;
   metrics_day: string | null;
   synced_at: number | null;
+  analytics_at: number | null;
+  unknown_requests: number;
   error: string | null;
   analytics_error: string | null;
   can_deploy: number;
@@ -152,30 +154,14 @@ function Modal({
 type LivePacket = { snapshot: Data; reports: { id: string; series: Hourly | null }[] };
 function mergeLive(snapshot: Data, cache: Record<string, Hourly>): Data {
   const hourly: Record<string, Hourly> = {};
-  const totals = new Map<string, NonNullable<ReturnType<typeof today>>>();
   let unknown = 0;
-  const accounts = snapshot.accounts.map((a) => {
+  for (const a of snapshot.accounts) {
+    if (a.metrics_day === snapshot.day) unknown += a.unknown_requests || 0;
     const h = cache[a.id];
-    if (!a.enabled || !h || h.end < (a.synced_at || 0) * 1000 || Date.now() - h.end > 10 * 60_000) return a;
-    const t = today(h, snapshot.day);
-    if (!t) return a;
-    hourly[a.id] = h;
-    totals.set(a.id, t);
-    unknown += t.unknown;
-    return { ...a, requests: t.requests, errors: t.errors, metrics_day: snapshot.day };
-  });
-  const workers = snapshot.workers.map((w) => {
-    const t = totals.get(w.account_id);
-    if (!t) return w;
-    const entry = t.scripts.get(w.name);
-    return {
-      ...w,
-      requests: entry?.requests ?? null,
-      errors: entry?.errors ?? null,
-      metrics_day: snapshot.day,
-    };
-  });
-  return { ...snapshot, accounts, workers, hourly, unknown };
+    if (a.enabled && h && h.end >= (a.analytics_at || 0) * 1000 && Date.now() - h.end < 10 * 60000)
+      hourly[a.id] = h;
+  }
+  return { ...snapshot, hourly, unknown };
 }
 function App() {
   const [theme, setTheme] = useState(
@@ -248,16 +234,16 @@ function App() {
         (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/live',
       );
       ws = socket;
-      const watchdog = () => {
+      const watchdog = (seconds = 120) => {
         window.clearTimeout(watch);
-        watch = window.setTimeout(() => socket.close(), 95000);
+        watch = window.setTimeout(() => socket.close(), seconds * 1000 + 35000);
       };
       watchdog();
       socket.onmessage = (e) => {
         if (ws !== socket) return;
         const { snapshot, reports } = JSON.parse(e.data) as LivePacket;
         retry = 0;
-        watchdog();
+        watchdog(Math.max(120, snapshot.settings?.liveSeconds ?? 60));
         for (const { id, series } of reports)
           if (series) cache.current[id] = series;
           else delete cache.current[id];
@@ -749,7 +735,10 @@ function App() {
               <b className={live === 'Đã kết nối' ? 'green' : 'neutral'}>
                 <span className="dot" /> {live}
               </b>
-              <span>Analytics · mỗi phút, tối đa 5 tài khoản/lượt · số liệu có thể trễ</span>
+              <span>
+                Analytics · {data.settings?.liveSeconds ?? 60} giây/lượt · tối đa{' '}
+                {data.settings?.autoBatch ? 5 : (data.settings?.accounts ?? 5)} tài khoản · số liệu có thể trễ
+              </span>
               {!!data.unknown && <span>{num(data.unknown)} requests hôm nay chưa xác định Worker</span>}
             </div>
           )}
@@ -873,7 +862,11 @@ function App() {
                       <b>{a.can_deploy ? 'Có token' : 'Chỉ đọc'}</b>
                     </div>
                   </div>
-                  <small>Đồng bộ: {date(a.synced_at)}</small>
+                  <small>
+                    Analytics: {date(a.analytics_at)}
+                    <br />
+                    Danh sách Worker: {date(a.synced_at)}
+                  </small>
                   {(a.error || a.analytics_error) && (
                     <div className="error-box">{a.error || a.analytics_error}</div>
                   )}
@@ -1587,6 +1580,8 @@ type Preferences = {
   enabled: boolean;
   hasToken: boolean;
   commands: boolean;
+  liveSeconds: number;
+  autoBatch: boolean;
   syncMinutes: number;
   healthMinutes: number;
   accounts: number;
@@ -1601,6 +1596,7 @@ function SettingsForms({
   run: (fn: () => Promise<any>, message: string, refresh?: boolean) => Promise<boolean>;
   busy: boolean;
 }) {
+  const [auto, setAuto] = useState(config.autoBatch);
   const [dirty, mark] = useState(false);
   const [chat, setChat] = useState(config.chat);
   const [found, setFound] = useState<{ chats: { id: string; name: string }[]; full: boolean }>();
@@ -1770,18 +1766,31 @@ function SettingsForms({
           e.preventDefault();
           const f = new FormData(e.currentTarget);
           const values = Object.fromEntries([...f.entries()].map(([k, v]) => [k, Number(v)]));
-          run(() => api('/settings/schedule', 'PUT', values), 'Đã lưu chu kỳ giám sát');
+          run(
+            () => api('/settings/schedule', 'PUT', { ...values, autoBatch: auto }),
+            'Đã lưu chu kỳ giám sát',
+          );
         }}
       >
         <h2>
           <Clock size={18} /> Chu kỳ giám sát
         </h2>
         <p>
-          Hệ thống chạy mỗi 5 phút, ưu tiên mục chờ lâu nhất. Chu kỳ thực tế có thể dài hơn khi có nhiều mục
-          đến hạn.
+          Khi mở dashboard, số liệu được lưu vào D1 để dùng chung với Telegram. Cron kiểm tra mỗi 5 phút và
+          chỉ lấy Analytics khi cần.
         </p>
         <label>
-          Đồng bộ tài khoản (phút)
+          Cập nhật khi đang xem
+          <select name="liveSeconds" defaultValue={config.liveSeconds} disabled={busy}>
+            {[30, 60, 120].map((n) => (
+              <option key={n} value={n}>
+                {n} giây
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Đồng bộ nền (phút)
           <input
             type="number"
             name="syncMinutes"
@@ -1806,31 +1815,48 @@ function SettingsForms({
             disabled={busy}
           />
         </label>
-        <label>
-          Tài khoản mỗi lượt (1–5)
-          <input
-            type="number"
-            name="accounts"
-            min={1}
-            max={5}
-            defaultValue={config.accounts}
-            required
-            disabled={busy}
-          />
-        </label>
-        <label>
-          URL mỗi lượt (1–12)
-          <input
-            type="number"
-            name="checks"
-            min={1}
-            max={12}
-            defaultValue={config.checks}
-            required
-            disabled={busy}
-          />
-        </label>
-        <small>Nhập từ 5 đến 1.440 phút, theo bước 5 phút.</small>
+        <small>Nhập từ 5 đến 1.440 phút, theo bước 5 phút. Kiểm tra URL chạy độc lập.</small>
+        <details className="batch-settings">
+          <summary>Cài đặt nâng cao · {auto ? 'Tự động' : 'Tùy chỉnh'}</summary>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={auto}
+              disabled={busy}
+              onChange={(e) => setAuto(e.target.checked)}
+            />
+            Tự động chọn số mục mỗi lượt
+          </label>
+          <small>
+            Tối đa 5 tài khoản và 12 URL, ưu tiên mục đến hạn. Các tài khoản trực tiếp được luân phiên.
+          </small>
+          <div hidden={auto}>
+            <label>
+              Tài khoản mỗi lượt (1–5)
+              <input
+                type="number"
+                name="accounts"
+                min={1}
+                max={5}
+                defaultValue={config.accounts}
+                required
+                disabled={busy}
+              />
+            </label>
+            <label>
+              URL mỗi lượt (1–12)
+              <input
+                type="number"
+                name="checks"
+                min={1}
+                max={12}
+                defaultValue={config.checks}
+                required
+                disabled={busy}
+              />
+            </label>
+          </div>
+        </details>
         <button className="primary" disabled={busy}>
           Lưu chu kỳ
         </button>

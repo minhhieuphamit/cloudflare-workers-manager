@@ -28,6 +28,10 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - name: Verify D1, WebSocket and Telegram integration
+        run: |
+          node_modules/.bin/esbuild src/index.ts --platform=browser --bundle --format=esm --outfile=.test-bundle/live.mjs
+          node tests/integration.mjs .test-bundle/live.mjs
       - run: npm run build
       - name: Deploy Worker
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -43,4 +47,3 @@ jobs:
           [[ "$D1_DATABASE_ID" =~ ^[0-9a-f-]{36}$ ]]
           sed "s/00000000-0000-0000-0000-000000000000/$D1_DATABASE_ID/" wrangler.example.toml > wrangler.toml
           node_modules/.bin/wrangler deploy --message "$GITHUB_SHA"
-

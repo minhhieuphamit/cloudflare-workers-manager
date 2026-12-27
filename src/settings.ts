@@ -13,14 +13,20 @@ const save = (env: Env, name: string, value: string) =>
 
 export async function schedule(env: Env) {
   const row = await get(env, 'schedule');
-  if (row)
-    return JSON.parse(row.value) as {
+  if (row) {
+    const old = JSON.parse(row.value);
+    return { liveSeconds: 60, autoBatch: false, ...old } as {
+      liveSeconds: number;
+      autoBatch: boolean;
       syncMinutes: number;
       healthMinutes: number;
       accounts: number;
       checks: number;
     };
+  }
   return {
+    autoBatch: true,
+    liveSeconds: 60,
     syncMinutes: 15,
     healthMinutes: 5,
     accounts: Math.min(5, Math.max(1, Number(env.ACCOUNT_BATCH) || 3)),
@@ -28,7 +34,9 @@ export async function schedule(env: Env) {
   };
 }
 export async function saveSchedule(env: Env, b: any) {
-  const { syncMinutes, healthMinutes, accounts, checks } = b;
+  const { syncMinutes, healthMinutes, accounts, checks, liveSeconds = 60, autoBatch = false } = b;
+  if (![30, 60, 120].includes(liveSeconds) || typeof autoBatch !== 'boolean')
+    throw Error('Chu kỳ trực tiếp không hợp lệ');
   for (const minutes of [syncMinutes, healthMinutes]) {
     if (!Number.isInteger(minutes) || minutes < 5 || minutes > 1440 || minutes % 5)
       throw Error('Chu kỳ phải từ 5 đến 1440 phút và chia hết cho 5.');
@@ -42,7 +50,11 @@ export async function saveSchedule(env: Env, b: any) {
     checks > 12
   )
     throw Error('Mỗi lượt cho phép 1–5 tài khoản và 1–12 URL.');
-  await save(env, 'schedule', JSON.stringify({ syncMinutes, healthMinutes, accounts, checks }));
+  await save(
+    env,
+    'schedule',
+    JSON.stringify({ syncMinutes, healthMinutes, accounts, checks, liveSeconds, autoBatch }),
+  );
 }
 const validToken = /^\d+:[a-zA-Z0-9_-]{20,128}$/;
 type Bot = { secret?: string; token: string; chat: string; enabled: boolean };

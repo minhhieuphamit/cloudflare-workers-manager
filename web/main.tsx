@@ -1467,6 +1467,26 @@ function SettingsForms({
   busy: boolean;
 }) {
   const [dirty, mark] = useState(false);
+  const [chat, setChat] = useState(config.chat);
+  const [found, setFound] = useState<{ chats: { id: string; name: string }[]; full: boolean }>();
+  const [looking, setLooking] = useState(false);
+  const [lookupError, setLookupError] = useState('');
+  function clearLookup() {
+    setFound(undefined);
+    setLookupError('');
+  }
+  async function lookup(form: HTMLFormElement) {
+    const token = new FormData(form).get('token');
+    clearLookup();
+    setLooking(true);
+    try {
+      setFound(await api('/telegram/chats', 'POST', { token }));
+    } catch (e) {
+      setLookupError((e as Error).message);
+    } finally {
+      setLooking(false);
+    }
+  }
   return (
     <>
       <form
@@ -1488,6 +1508,8 @@ function SettingsForms({
           if (ok) {
             (form.elements.namedItem('token') as HTMLInputElement).value = '';
             mark(false);
+            clearLookup();
+            setChat(String(f.get('chat') || '').trim());
           }
         }}
       >
@@ -1504,9 +1526,10 @@ function SettingsForms({
           Bot Token
           <input
             name="token"
+            onChange={clearLookup}
             type="password"
             autoComplete="new-password"
-            disabled={busy}
+            disabled={looking || busy}
             placeholder={config.hasToken ? 'Đã lưu · Để trống để giữ token' : 'Token từ @BotFather'}
           />
         </label>
@@ -1514,24 +1537,71 @@ function SettingsForms({
           Chat ID
           <input
             name="chat"
-            disabled={busy}
-            defaultValue={config.chat}
+            disabled={looking || busy}
+            value={chat}
+            onChange={(e) => setChat(e.target.value)}
             placeholder="-1001234567890 hoặc @ten_kenh"
           />
         </label>
+        <div className="lookup">
+          <small>Gửi /start cho bot hoặc gửi lệnh trong nhóm, rồi tìm và chọn đúng cuộc trò chuyện.</small>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy || looking}
+            onClick={(e) => lookup(e.currentTarget.form!)}
+          >
+            <Search size={15} />
+            {looking ? 'Đang tìm…' : 'Tìm Chat ID'}
+          </button>
+          <div aria-live="polite">
+            {lookupError && <small className="red">{lookupError}</small>}
+            {found && (
+              <>
+                <small>
+                  {found.chats.length
+                    ? 'Chọn nơi nhận để điền Chat ID.'
+                    : 'Chưa thấy tin nhắn. Gửi /start cho đúng bot rồi tìm lại hoặc nhập ID thủ công.'}
+                </small>
+                <div className="chat-options">
+                  {found.chats.map((c) => (
+                    <button
+                      type="button"
+                      key={c.id}
+                      disabled={busy}
+                      aria-pressed={c.id === chat}
+                      onClick={() => {
+                        setChat(c.id);
+                        mark(true);
+                      }}
+                    >
+                      <span>{c.name}</span>
+                      <code>{c.id}</code>
+                    </button>
+                  ))}
+                </div>
+                {found.full && (
+                  <small>
+                    Đã đọc 100 cập nhật đầu tiên. Nếu thiếu cuộc trò chuyện, hãy nhập ID thủ công.
+                  </small>
+                )}
+              </>
+            )}
+          </div>
+        </div>
         <label className="check">
-          <input name="enabled" type="checkbox" defaultChecked={config.enabled} disabled={busy} />
+          <input name="enabled" type="checkbox" defaultChecked={config.enabled} disabled={looking || busy} />
           Bật thông báo Telegram
         </label>
         <small>Thông tin được mã hóa trong D1. Lưu trước khi gửi thử.</small>
         <div className="actions">
-          <button className="primary" disabled={busy}>
+          <button className="primary" disabled={looking || busy}>
             Lưu Telegram
           </button>
           <button
             type="button"
             className="secondary"
-            disabled={busy || dirty || !config.enabled}
+            disabled={looking || busy || dirty || !config.enabled}
             onClick={() => run(() => api('/telegram/test', 'POST'), 'Đã gửi tin nhắn thử', false)}
           >
             Gửi tin nhắn thử

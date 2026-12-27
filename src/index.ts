@@ -1,4 +1,4 @@
-import {settings,saveBot,saveSchedule} from './settings';
+import {findChats,settings,saveBot,saveSchedule} from './settings';
 import {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
@@ -66,6 +66,7 @@ app.get('/api/accounts/:id/hourly',async c=>{
 app.post('/api/tick',async c=>{await tick(c.env);return c.json({ok:true});});
 app.put('/api/settings/telegram',async c=>{await saveBot(c.env,await c.req.json());return c.json({ok:true});});
 app.put('/api/settings/schedule',async c=>{await saveSchedule(c.env,await c.req.json());return c.json({ok:true});});
+app.post('/api/telegram/chats',async c=>c.json(await findChats(c.env,(await c.req.json()).token)));
 app.post('/api/telegram/test',async c=>{if(!await telegram(c.env,'✅ Workers Manager: kiểm tra thông báo thành công.'))return fail(c,'Cần bật thông báo và lưu cấu hình Telegram');return c.json({ok:true});});
 app.put('/api/workers/:id/:name/endpoint',async c=>{const {id,name}=c.req.param();const b=await c.req.json();const url=b.endpoint?validateEndpoint(String(b.endpoint)):null;await withLock(c.env,id,async()=>{await worker(c.env,id,name);return c.env.DB.prepare("UPDATE workers SET endpoint=?,status='unknown',failures=0,alerted=0,checked_at=NULL,latency=NULL,http_status=NULL WHERE account_id=? AND name=?").bind(url,id,name).run()});return c.json({ok:true});});
 app.post('/api/workers/:id/:name/check',async c=>{const {id,name}=c.req.param();return c.json(await withLock(c.env,id,async()=>health(c.env,await worker(c.env,id,name))));});

@@ -117,9 +117,11 @@ Dữ liệu ví dụ không dùng được thật. Có thể thêm deployToken t
 ## 6. Cấu hình Telegram trên dashboard
 
 1. Tạo bot bằng [@BotFather](https://t.me/BotFather). Mở cuộc trò chuyện với bot và bấm **Start**, hoặc thêm bot vào nhóm đích. Với kênh, cấp quyền đăng tin cho bot.
-2. Vào **Cài đặt → Thông báo Telegram**. Dán **Bot Token** và nhập **Chat ID** của người nhận hoặc nhóm (giữ dấu trừ nếu có). Với kênh công khai có thể dùng dạng `@ten_kenh`.
+2. Vào **Cài đặt → Thông báo Telegram**. Dán **Bot Token** hoặc để trống nếu đã lưu token. Gửi `/start` cho bot hoặc gửi lệnh trong nhóm, bấm **Tìm Chat ID** và chọn cuộc trò chuyện theo tên và ID. Bạn cũng có thể nhập ID thủ công (giữ dấu trừ nếu có) hoặc dùng `@ten_kenh` cho kênh công khai.
 3. Chọn **Bật thông báo Telegram** rồi bấm **Lưu Telegram**. Bấm **Gửi tin nhắn thử** để kiểm tra quyền gửi và nơi nhận. Lưu thành công chỉ xác nhận cấu hình đã được ghi.
 4. Khi đổi Chat ID, để trống ô token để giữ token cũ. Muốn dừng gửi, bỏ chọn **Bật thông báo Telegram** rồi lưu. Thao tác này giữ lại token.
+
+**Tìm Chat ID** đọc tối đa 100 cập nhật chưa xác nhận qua [Telegram getUpdates](https://core.telegram.org/bots/api#getupdates). Ứng dụng chỉ trả về tên và ID, không lưu nội dung tin nhắn. Nếu bot dùng webhook hoặc ứng dụng khác đã nhận tin, hãy nhập ID thủ công.
 
 D1 lưu Bot Token và Chat ID dưới dạng mã hóa bằng ENCRYPTION_KEY. Dashboard chỉ trả trạng thái token và Chat ID cho quản trị viên đã đăng nhập. Nếu chưa từng lưu trên giao diện, ứng dụng dùng TELEGRAM_BOT_TOKEN và TELEGRAM_CHAT_ID từ Worker Secrets nếu đã cấu hình. Sau lần lưu đầu tiên, cấu hình D1 được ưu tiên, kể cả khi tắt thông báo.
 

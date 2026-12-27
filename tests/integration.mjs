@@ -13,8 +13,13 @@ const DB={prepare(sql){let args=[];const q={bind(...a){args=a;return q},async fi
 const env={DB,ADMIN_PASSWORD:'local-smoke-password-12345',SESSION_SECRET:'local-smoke-session-secret-123456789',ENCRYPTION_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64')};
 const id='a'.repeat(32),name='test-worker',day=new Date().toISOString().slice(0,10);
 const testBot='123456:'+ 'x'.repeat(35);
+let updates=[{message:{chat:{id:123,first_name:'Lan'},text:'private'}},{message:{chat:{id:-12,title:'Group'}}},{message:{chat:{id:123,first_name:'Lan'}}}];
 const original=globalThis.fetch;
 globalThis.fetch=async(url,opts)=>{
+ if(url==='https://api.telegram.org/bot'+testBot+'/getUpdates'){
+  assert.deepEqual(JSON.parse(opts.body),{limit:100,timeout:0});
+  return updates?Response.json({ok:true,result:updates}):new Response('',{status:409});
+ }
  if(url==='https://api.telegram.org/bot'+testBot+'/sendMessage')return Response.json({ok:true});
  const u=String(url);
  if(u.endsWith('/workers/scripts'))return Response.json({success:true,result:[{id:name,modified_on:new Date().toISOString()}]});
@@ -29,6 +34,7 @@ async function request(path,method='GET',data,origin='https://local.example') {
 }
 try{
  assert.equal((await request('/settings/schedule','PUT',{})).status,401);
+ assert.equal((await request('/telegram/chats','POST')).status,401);
  assert.equal((await request('/dashboard')).status,401);
  assert.equal((await request('/login','POST',{password:env.ADMIN_PASSWORD},'https://bad.example')).status,403);
  assert.equal((await request('/login','POST',{password:'bad'})).status,401);
@@ -37,11 +43,18 @@ try{
 
  const prefs=async()=> (await request('/dashboard')).json.settings;
  assert.equal((await prefs()).syncMinutes,15);
+ const lookup=(token='')=>request('/telegram/chats','POST',{token});
+ assert.equal((await lookup()).status,400);
+ assert.deepEqual((await lookup(testBot)).json,{chats:[{id:'123',name:'Lan'},{id:'-12',name:'Group'}],full:false});
+ assert.equal((await prefs()).hasToken,false);
  const schedule={accounts:4,checks:7,healthMinutes:10,syncMinutes:25};
  assert.equal((await request('/settings/schedule','PUT',{...schedule,healthMinutes:7})).status,400);
  assert.equal((await request('/settings/schedule','PUT',schedule)).status,200);
  assert.equal((await prefs()).healthMinutes,10);
  assert.equal((await request('/settings/telegram','PUT',{token:testBot,chat:'-12345',enabled:true})).status,200);
+ assert.equal((await lookup()).json.chats.length,2);
+ updates=[];assert.deepEqual((await lookup()).json.chats,[]);
+ updates=null;assert.match((await lookup()).json.error,/webhook/);
  assert.equal(JSON.stringify(await prefs()).includes(testBot),false);
  const stored=db.prepare("SELECT value FROM manager_settings WHERE name='telegram'").get().value;
  assert.ok(!stored.includes(testBot)&&!stored.includes('-12345'));

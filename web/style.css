@@ -1025,3 +1025,32 @@ form.settings .actions,
 form.settings > button {
   margin-top: auto;
 }
+.lookup {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.lookup > .secondary {
+  justify-self: start;
+}
+.chat-options {
+  max-height: 190px;
+  overflow: auto;
+  display: grid;
+  gap: 5px;
+}
+.chat-options button {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  justify-content: space-between;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  flex-wrap: wrap;
+}
+.chat-options button[aria-pressed='true'] {
+  color: var(--blue);
+  border-color: currentColor;
+  background: var(--sub);
+}

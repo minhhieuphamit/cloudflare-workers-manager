@@ -1,0 +1,7 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {seal,open,b64,session,validSession,equal} from '../src/security.ts';
+import {validateEndpoint} from '../src/cf.ts';
+test('AES-GCM random nonce, round trip and account binding',async()=>{const key=b64(crypto.getRandomValues(new Uint8Array(32)));const a=await seal('fake-token',key,'account-a:read'),b=await seal('fake-token',key,'account-a:read');assert.notEqual(a,b);assert.equal(await open(a,key,'account-a:read'),'fake-token');await assert.rejects(()=>open(a,key,'account-b:read'));await assert.rejects(()=>open(a,key,'account-a:deploy'));});
+test('signed sessions reject forgery and expire',async()=>{const s=await session('long-random-test-secret-32-characters',1000);assert.equal(await validSession(s,'long-random-test-secret-32-characters',2000),true);assert.equal(await validSession(s+'x','long-random-test-secret-32-characters',2000),false);assert.equal(await validSession(s,'wrong-secret',2000),false);assert.equal(await validSession(s,'long-random-test-secret-32-characters',30000000),false);assert.equal(await equal('abc','abC'),false);});
+test('health checks restrict destinations',()=>{assert.equal(validateEndpoint('https://foo.bar.workers.dev/health'),'https://foo.bar.workers.dev/health');for(const v of ['http://foo.bar.workers.dev','https://foo.bar.workers.dev.evil.com','https://127.0.0.1','https://x:y@foo.bar.workers.dev','https://foo.bar.workers.dev:8080'])assert.throws(()=>validateEndpoint(v));});

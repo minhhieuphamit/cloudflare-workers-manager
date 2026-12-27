@@ -1,0 +1,47 @@
+// Run after: npx wrangler deploy --dry-run --outdir .test-bundle
+// Local SQLite emulates the D1 methods used by the application; no real cloud API calls.
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import assert from 'node:assert/strict';
+const {default:app}=await import(pathToFileURL(resolve(process.argv[2]||'.test-bundle/index.js')).href);
+const db=new DatabaseSync(':memory:');
+db.exec(readFileSync(new URL('../migrations/0001_init.sql',import.meta.url),'utf8'));
+const DB={prepare(sql){let args=[];const q={bind(...a){args=a;return q},async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){const r=db.prepare(sql).run(...args);return{meta:{changes:r.changes}}}};return q},async batch(queries){db.exec('BEGIN');try{const result=[];for(const q of queries)result.push(await q.run());db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}};
+const env={DB,ADMIN_PASSWORD:'local-smoke-password-12345',SESSION_SECRET:'local-smoke-session-secret-123456789',ENCRYPTION_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64')};
+const id='a'.repeat(32),name='test-worker',day=new Date().toISOString().slice(0,10);
+const original=globalThis.fetch;
+globalThis.fetch=async(url,opts)=>{
+ const u=String(url);
+ if(u.endsWith('/workers/scripts'))return Response.json({success:true,result:[{id:name,modified_on:new Date().toISOString()}]});
+ if(u.endsWith('/graphql'))return Response.json({data:{viewer:{accounts:[{workersInvocationsAdaptive:[{dimensions:{scriptName:name},sum:{requests:123,errors:4}}]}]}}});
+ if(u==='https://test.sub.workers.dev/health')return new Response('ok',{status:200});
+ throw Error('Unexpected fetch '+u);
+};
+let cookie='';
+async function request(path,method='GET',data,origin='https://local.example') {
+ const r=await app.fetch(new Request('https://local.example/api'+path,{method,headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie,'CF-Connecting-IP':'192.0.2.1'},body:method==='GET'?undefined:JSON.stringify(data||{})}),env,{});
+ return {status:r.status,headers:r.headers,json:await r.json()};
+}
+try{
+ assert.equal((await request('/dashboard')).status,401);
+ assert.equal((await request('/login','POST',{password:env.ADMIN_PASSWORD},'https://bad.example')).status,403);
+ assert.equal((await request('/login','POST',{password:'bad'})).status,401);
+ const auth=await request('/login','POST',{password:env.ADMIN_PASSWORD});
+ assert.equal(auth.status,200);cookie=auth.headers.get('Set-Cookie').split(';')[0];assert.match(auth.headers.get('Set-Cookie'),/HttpOnly/i);
+ assert.equal((await request('/dashboard')).status,200);
+ assert.equal((await request('/accounts','POST',{id,name:'Nick test',token:'fake-test-token',quota:100000})).status,200);
+ assert.notEqual(db.prepare('SELECT token FROM accounts').get().token,'fake-test-token');
+ assert.equal((await request('/accounts/'+id+'/sync','POST')).status,200);
+ let result=await request('/dashboard');
+ assert.equal(result.json.accounts[0].requests,123);assert.equal(result.json.accounts[0].metrics_day,day);assert.equal(result.json.workers[0].errors,4);
+ assert.equal(JSON.stringify(result.json).includes('fake-test-token'),false);
+ assert.equal((await request('/workers/'+id+'/'+name+'/endpoint','PUT',{endpoint:'https://test.sub.workers.dev/health'})).status,200);
+ assert.equal((await request('/workers/'+id+'/'+name+'/check','POST')).json.status,'up');
+ assert.equal((await request('/workers/'+id+'/'+name+'/source','PUT',{code:'alert(1)',confirm:name,revision:'x'})).status,400);
+ assert.equal((await request('/accounts/'+id,'DELETE')).status,200);
+ result=await request('/dashboard');assert.equal(result.json.workers.length,0);
+ assert.equal((await request('/logout','POST')).status,200);
+ console.log('Integration smoke test passed: auth, origin, token encryption, sync, metrics, health, deploy guard, delete and logout.');
+}finally{globalThis.fetch=original;db.close();}
